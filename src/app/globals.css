@@ -451,6 +451,27 @@ a { text-decoration: none; color: inherit; }
   .stat-foot { font-size: 11px; }
 }
 
+/* ---------- Companies ---------- */
+.company-card { width: 100%; min-width: 0; text-align: right; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 14px; padding: 20px; box-shadow: var(--shadow); transition: transform .2s, border-color .2s, box-shadow .2s; }
+.company-card:hover { transform: translateY(-2px); border-color: var(--primary-soft-2); box-shadow: var(--shadow-hover); }
+.company-card-top { display: flex; justify-content: space-between; align-items: start; }
+.company-avatar { width: 46px; height: 46px; border-radius: 13px; display: grid; place-items: center; background: var(--info-soft); color: var(--info); font-weight: 800; font-size: 15px; }
+.company-arrow { color: var(--faint); }
+.company-card h3 { font-size: 16px; margin: 14px 0 2px; color: var(--text); overflow-wrap: anywhere; }
+.company-card > p { font-size: 12.5px; color: var(--muted); margin: 0; }
+.company-stats { display: flex; flex-wrap: wrap; gap: 8px 14px; border-top: 1px solid var(--border-soft); margin-top: 16px; padding-top: 14px; font-size: 12.5px; color: var(--text-2); }
+.company-stats span { display: inline-flex; align-items: center; gap: 5px; }
+.company-stats svg { color: var(--faint); }
+.company-stats .has-open { color: var(--accent); }
+.company-stats .has-open svg { color: var(--accent); }
+.company-detail-icon { background: var(--info-soft); color: var(--info); }
+.company-notes { margin: 0; font-size: 13.5px; line-height: 2; color: var(--text-2); white-space: pre-wrap; }
+.company-info span { display: flex; align-items: center; gap: 9px; color: var(--text-2); font-size: 13px; white-space: normal; }
+.company-info span svg { color: var(--faint); flex: none; }
+.inline-link { display: inline-flex; align-items: center; gap: 4px; border: 0; background: none; padding: 0; color: var(--primary); font: inherit; font-weight: 600; }
+.inline-link:hover { text-decoration: underline; }
+.field select + input { margin-top: 8px; }
+
 /* ---------- MCP page ---------- */
 .notice { display: flex; align-items: center; gap: 9px; border-radius: 10px; padding: 11px 15px; margin-bottom: 18px; font-size: 13px; }
 .notice-success { background: var(--success-soft); color: var(--success); }

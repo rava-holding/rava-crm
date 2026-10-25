@@ -38,15 +38,20 @@ const id = z.number().int().positive();
 const dateArg = z.string().describe("Date as YYYY-MM-DD. Jalali (e.g. 1405-08-10) or Gregorian (2026-10-31) both accepted. Empty string clears it.");
 const status = z.enum(crm.PROJECT_STATUSES).describe("Project status");
 const colorArg = z.string().regex(/^#[0-9a-fA-F]{6}$/).describe(`Project color as hex. App palette: ${crm.PROJECT_COLORS.join(", ")} (teal, amber, blue, purple, pink); any #RRGGBB works.`);
+const companyRef = {
+  companyId: id.nullable().optional().describe("Existing company id (from list_companies); null removes the company"),
+  companyName: z.string().optional().describe("Company name; reuses the company with this exact name or creates it"),
+};
+const legacyClient = { client: z.string().optional().describe("Deprecated alias of companyName") };
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
 const instructions = `${BRAND.name} is the user's personal Persian (Farsi) CRM for freelance/agency client work.
-Data model: projects (one per client engagement) → contacts, activities (meeting/chat/note history) and followups (to-dos with due dates).
+Data model: companies (clients) → projects (one per engagement; a company can have several) → activities (meeting/chat/note history) and followups (to-dos with due dates). Contacts belong to a company and optionally a project.
 - Write all user-facing text (titles, notes) in Persian unless the user writes in another language.
 - Dates: tools accept Jalali or Gregorian "YYYY-MM-DD"; results include both (fields ending in "Jalali" are Shamsi). Speak to the user in Shamsi dates. Timezone is Asia/Tehran.
 - Project statuses: ${crm.PROJECT_STATUSES.join(" / ")}. Activity kinds: ${crm.ACTIVITY_KINDS.join(" / ")}. Priorities: ${crm.PRIORITIES.join(" / ")}.
-- Start with crm_overview for "what's on my plate" questions. Look projects up by name with list_projects before creating new ones to avoid duplicates.
+- Start with crm_overview for "what's on my plate" questions. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
 - There are no delete tools; tell the user to delete from the web app if needed.`;
@@ -74,7 +79,7 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Create project",
     description: "Create a new project for a client.",
     inputSchema: z.object({
-      name: z.string().min(1), client: z.string().optional(), description: z.string().optional(),
+      name: z.string().min(1), ...companyRef, ...legacyClient, description: z.string().optional(),
       status: status.optional(), progress: z.number().min(0).max(100).optional(), dueDate: dateArg.optional(), color: colorArg.optional(),
     }), annotations: write,
   }, args => run(() => crm.createProject(args)));
@@ -83,10 +88,36 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Update project",
     description: "Update some fields of a project (only the fields you pass are changed), e.g. status, progress percent, due date or color.",
     inputSchema: z.object({
-      projectId: id, name: z.string().optional(), client: z.string().optional(), description: z.string().optional(),
+      projectId: id, name: z.string().optional(), ...companyRef, ...legacyClient, description: z.string().optional(),
       status: status.optional(), progress: z.number().min(0).max(100).optional(), dueDate: dateArg.optional(), color: colorArg.optional(),
     }), annotations: write,
   }, ({ projectId, ...args }) => run(() => crm.updateProject(projectId, args)));
+
+  const companyFields = {
+    industry: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
+    website: z.string().optional(), address: z.string().optional(), notes: z.string().optional(),
+  };
+  server.registerTool("list_companies", {
+    title: "List companies",
+    description: "List client companies with how many projects, contacts and open follow-ups each has. Optional search over name, industry and notes.",
+    inputSchema: z.object({ search: z.string().optional() }), annotations: readOnly,
+  }, ({ search }) => run(() => crm.listCompanies(search)));
+
+  server.registerTool("get_company", {
+    title: "Get company",
+    description: "Everything about one client company: its projects, contacts, open follow-ups across all its projects and recent activity.",
+    inputSchema: z.object({ companyId: id }), annotations: readOnly,
+  }, ({ companyId }) => run(() => crm.getCompany(companyId)));
+
+  server.registerTool("create_company", {
+    title: "Create company", description: "Add a client company. Check list_companies first; names are unique.",
+    inputSchema: z.object({ name: z.string().min(1), ...companyFields }), annotations: write,
+  }, args => run(() => crm.createCompany(args)));
+
+  server.registerTool("update_company", {
+    title: "Update company", description: "Update some fields of a company (only the fields you pass are changed). Renaming also updates its projects and contacts.",
+    inputSchema: z.object({ companyId: id, name: z.string().optional(), ...companyFields }), annotations: write,
+  }, ({ companyId, ...args }) => run(() => crm.updateCompany(companyId, args)));
 
   server.registerTool("search_contacts", {
     title: "Search contacts",
@@ -95,11 +126,11 @@ export const mcpHandler = createMcpHandler(server => {
   }, ({ search }) => run(() => crm.searchContacts(search)));
 
   const contactFields = {
-    name: z.string().optional(), role: z.string().optional(), company: z.string().optional(),
+    name: z.string().optional(), role: z.string().optional(), ...companyRef,
     phone: z.string().optional(), email: z.string().optional(), projectId: id.nullable().optional().describe("Related project, or null for none"),
   };
   server.registerTool("create_contact", {
-    title: "Create contact", description: "Add a person (client-side contact), optionally linked to a project.",
+    title: "Create contact", description: "Add a person (client-side contact) at a company, optionally linked to a project.",
     inputSchema: z.object({ ...contactFields, name: z.string().min(1) }), annotations: write,
   }, args => run(() => crm.createContact(args)));
 
@@ -166,4 +197,4 @@ export const mcpHandler = createMcpHandler(server => {
     if (!dataUrl) throw new crm.CrmError("محتوای base64 نامعتبر است.");
     return crm.createFile({ projectId, name, mime: type, dataUrl, category });
   }));
-}, { serverInfo: { name: "peygir-crm", version: "1.1.0" }, instructions });
+}, { serverInfo: { name: "peygir-crm", version: "1.2.0" }, instructions });

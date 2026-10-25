@@ -1,8 +1,22 @@
 import { boolean, integer, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
 
+export const companies = pgTable("companies", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  industry: text("industry").notNull().default(""),
+  phone: text("phone").notNull().default(""),
+  email: text("email").notNull().default(""),
+  website: text("website").notNull().default(""),
+  address: text("address").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const projects = pgTable("projects", {
   id: serial("id").primaryKey(),
+  companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
   name: text("name").notNull(),
+  // Denormalized company name, kept in sync with companyId (older code and search read it).
   client: text("client").notNull(),
   description: text("description").notNull().default(""),
   status: text("status").notNull().default("در حال انجام"),
@@ -15,6 +29,7 @@ export const projects = pgTable("projects", {
 export const contacts = pgTable("contacts", {
   id: serial("id").primaryKey(),
   projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
   name: text("name").notNull(),
   role: text("role").notNull().default(""),
   company: text("company").notNull().default(""),

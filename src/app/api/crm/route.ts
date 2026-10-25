@@ -23,7 +23,9 @@ export async function POST(request: NextRequest) {
     const id = Number(payload.id) || 0;
     const [kind, verb] = String(action).split(".");
 
-    if (action === "project.create") await crm.createProject(payload);
+    if (action === "company.create") await crm.createCompany(payload);
+    else if (action === "company.update") await crm.updateCompany(id, payload);
+    else if (action === "project.create") await crm.createProject(payload);
     else if (action === "project.update") await crm.updateProject(id, payload);
     else if (action === "contact.create") await crm.createContact(payload);
     else if (action === "contact.update") await crm.updateContact(id, payload);
@@ -32,7 +34,7 @@ export async function POST(request: NextRequest) {
     else if (action === "followup.update") await crm.updateFollowup(id, payload);
     else if (action === "followup.toggle") await crm.setFollowupDone(id, Boolean(payload.isDone));
     else if (action === "file.create") await crm.createFile(payload);
-    else if (verb === "delete" && kind in { project: 1, contact: 1, activity: 1, followup: 1, file: 1 }) await crm.remove(kind as crm.Kind, id);
+    else if (verb === "delete" && kind in { company: 1, project: 1, contact: 1, activity: 1, followup: 1, file: 1 }) await crm.remove(kind as crm.Kind, id);
     else return NextResponse.json({ error: "درخواست نامعتبر است." }, { status: 400 });
 
     return NextResponse.json({ success: true });

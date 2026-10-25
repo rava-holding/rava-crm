@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { activities, contacts, files, followups, projects } from "@/db/schema";
-import { and, asc, desc, eq, ilike, or } from "drizzle-orm";
+import { activities, companies, contacts, files, followups, projects } from "@/db/schema";
+import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
@@ -31,14 +31,15 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 /* ---------- reads ---------- */
 
 export async function getAll() {
-  const [projectRows, contactRows, activityRows, followupRows, fileRows] = await Promise.all([
+  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows] = await Promise.all([
+    db.select().from(companies).orderBy(asc(companies.name)),
     db.select().from(projects).orderBy(asc(projects.id)),
     db.select().from(contacts).orderBy(desc(contacts.createdAt), desc(contacts.id)),
     db.select().from(activities).orderBy(desc(activities.createdAt), desc(activities.id)),
     db.select().from(followups).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
     db.select(fileMeta).from(files).orderBy(desc(files.createdAt), desc(files.id)),
   ]);
-  return { projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows };
+  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows };
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {
@@ -109,16 +110,88 @@ export async function listFiles(filter: { projectId?: number; search?: string } 
     .orderBy(desc(files.createdAt), desc(files.id));
 }
 
+export async function listCompanies(search = "") {
+  const q = `%${search}%`;
+  return db.select({
+    company: companies,
+    projectCount: sql<number>`(select count(*)::int from projects p where p.company_id = "companies"."id")`,
+    contactCount: sql<number>`(select count(*)::int from contacts c where c.company_id = "companies"."id")`,
+    openFollowups: sql<number>`(select count(*)::int from followups f join projects p on p.id = f.project_id where p.company_id = "companies"."id" and not f.is_done)`,
+  }).from(companies)
+    .where(search ? or(ilike(companies.name, q), ilike(companies.industry, q), ilike(companies.notes, q)) : undefined)
+    .orderBy(asc(companies.name))
+    .then(rows => rows.map(r => ({ ...r.company, projectCount: r.projectCount, contactCount: r.contactCount, openFollowups: r.openFollowups })));
+}
+
+export async function getCompany(id: number) {
+  const company = await one(db.select().from(companies).where(eq(companies.id, id)), "شرکت پیدا نشد.");
+  const companyProjects = await db.select().from(projects).where(eq(projects.companyId, id)).orderBy(asc(projects.id));
+  const ids = companyProjects.map(p => p.id);
+  const [companyContacts, openFollowups, recentActivities] = await Promise.all([
+    db.select().from(contacts).where(eq(contacts.companyId, id)).orderBy(asc(contacts.name)),
+    ids.length ? db.select().from(followups).where(and(inArray(followups.projectId, ids), eq(followups.isDone, false))).orderBy(asc(followups.dueDate)) : [],
+    ids.length ? db.select().from(activities).where(inArray(activities.projectId, ids)).orderBy(desc(activities.createdAt)).limit(10) : [],
+  ]);
+  return { ...company, projects: companyProjects, contacts: companyContacts, openFollowups, recentActivities };
+}
+
 export async function getFile(id: number) {
   return one(db.select().from(files).where(eq(files.id, id)), "فایل پیدا نشد.");
 }
 
 /* ---------- writes ---------- */
 
-function projectValues(input: Input, partial: boolean) {
+function companyValues(input: Input, partial: boolean) {
+  const v: Partial<typeof companies.$inferInsert> = {};
+  if (!partial || has(input, "name")) { v.name = text(input.name); if (!v.name) throw new CrmError("نام شرکت الزامی است."); }
+  for (const key of ["industry", "phone", "email", "website", "address", "notes"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  return v;
+}
+const isDuplicate = (e: unknown) => (e as { code?: string; cause?: { code?: string } })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505";
+export async function createCompany(input: Input) {
+  try { return await one(db.insert(companies).values(companyValues(input, false) as typeof companies.$inferInsert).returning(), "ساخت شرکت ممکن نشد."); }
+  catch (e) { if (isDuplicate(e)) throw new CrmError("شرکتی با این نام وجود دارد."); throw e; }
+}
+export async function updateCompany(id: number, input: Input) {
+  const v = companyValues(input, true);
+  try {
+    const row = await one(db.update(companies).set(v).where(eq(companies.id, id)).returning(), "شرکت پیدا نشد.");
+    // Keep the denormalized names in sync.
+    if (v.name) await Promise.all([
+      db.update(projects).set({ client: v.name }).where(eq(projects.companyId, id)),
+      db.update(contacts).set({ company: v.name }).where(eq(contacts.companyId, id)),
+    ]);
+    return row;
+  } catch (e) { if (isDuplicate(e)) throw new CrmError("شرکتی با این نام وجود دارد."); throw e; }
+}
+
+/**
+ * Resolves the company for a project/contact from companyId, or companyName (legacy: client/company text):
+ * an existing company with that name is reused, otherwise one is created.
+ * Returns undefined when the input mentions no company field, null to clear it.
+ */
+async function resolveCompany(input: Input, legacyKey: "client" | "company"): Promise<{ id: number; name: string } | null | undefined> {
+  if (input.companyId === null) return null;
+  if (has(input, "companyId") && number(input.companyId)) {
+    const c = await one(db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, number(input.companyId))), "شرکت پیدا نشد.");
+    return c;
+  }
+  const nameKey = has(input, "companyName") ? "companyName" : has(input, legacyKey) ? legacyKey : has(input, "companyId") ? "companyId" : null;
+  if (!nameKey) return undefined;
+  const name = nameKey === "companyId" ? "" : text(input[nameKey]);
+  if (!name || name === "بدون کارفرما") return null;
+  const [existing] = await db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.name, name));
+  if (existing) return existing;
+  const [created] = await db.insert(companies).values({ name }).onConflictDoNothing().returning({ id: companies.id, name: companies.name });
+  return created ?? (await one(db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.name, name)), "ساخت شرکت ممکن نشد."));
+}
+
+async function projectValues(input: Input, partial: boolean) {
   const v: Partial<typeof projects.$inferInsert> = {};
   if (!partial || has(input, "name")) { v.name = text(input.name); if (!v.name) throw new CrmError("نام پروژه الزامی است."); }
-  if (!partial || has(input, "client")) v.client = text(input.client) || "بدون کارفرما";
+  const company = await resolveCompany(input, "client");
+  if (company !== undefined) { v.companyId = company?.id ?? null; v.client = company?.name ?? "بدون کارفرما"; }
+  else if (!partial) { v.companyId = null; v.client = "بدون کارفرما"; }
   if (!partial || has(input, "description")) v.description = text(input.description);
   if (!partial || has(input, "status")) v.status = oneOf(PROJECT_STATUSES, input.status, "در حال انجام");
   if (!partial || has(input, "progress")) v.progress = Math.max(0, Math.min(100, Math.round(number(input.progress))));
@@ -127,10 +200,12 @@ function projectValues(input: Input, partial: boolean) {
   return v;
 }
 export async function createProject(input: Input) {
-  return one(db.insert(projects).values(projectValues(input, false) as typeof projects.$inferInsert).returning(), "ساخت پروژه ممکن نشد.");
+  return one(db.insert(projects).values(await projectValues(input, false) as typeof projects.$inferInsert).returning(), "ساخت پروژه ممکن نشد.");
 }
 export async function updateProject(id: number, input: Input) {
-  return one(db.update(projects).set(projectValues(input, true)).where(eq(projects.id, id)).returning(), "پروژه پیدا نشد.");
+  const values = await projectValues(input, true);
+  if (!Object.keys(values).length) return one(db.select().from(projects).where(eq(projects.id, id)), "پروژه پیدا نشد.");
+  return one(db.update(projects).set(values).where(eq(projects.id, id)).returning(), "پروژه پیدا نشد.");
 }
 
 async function projectRef(value: unknown, required: boolean) {
@@ -143,7 +218,10 @@ async function projectRef(value: unknown, required: boolean) {
 async function contactValues(input: Input, partial: boolean) {
   const v: Partial<typeof contacts.$inferInsert> = {};
   if (!partial || has(input, "name")) { v.name = text(input.name); if (!v.name) throw new CrmError("نام مخاطب الزامی است."); }
-  for (const key of ["role", "company", "phone", "email"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  for (const key of ["role", "phone", "email"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  const company = await resolveCompany(input, "company");
+  if (company !== undefined) { v.companyId = company?.id ?? null; v.company = company?.name ?? ""; }
+  else if (!partial) { v.companyId = null; v.company = ""; }
   if (!partial || has(input, "projectId")) v.projectId = await projectRef(input.projectId, false);
   return v;
 }
@@ -151,7 +229,9 @@ export async function createContact(input: Input) {
   return one(db.insert(contacts).values(await contactValues(input, false) as typeof contacts.$inferInsert).returning(), "ساخت مخاطب ممکن نشد.");
 }
 export async function updateContact(id: number, input: Input) {
-  return one(db.update(contacts).set(await contactValues(input, true)).where(eq(contacts.id, id)).returning(), "مخاطب پیدا نشد.");
+  const values = await contactValues(input, true);
+  if (!Object.keys(values).length) return one(db.select().from(contacts).where(eq(contacts.id, id)), "مخاطب پیدا نشد.");
+  return one(db.update(contacts).set(values).where(eq(contacts.id, id)).returning(), "مخاطب پیدا نشد.");
 }
 
 export async function addActivity(input: Input) {
@@ -189,7 +269,7 @@ export async function createFile(input: Input) {
   return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
-const tables = { project: projects, contact: contacts, activity: activities, followup: followups, file: files };
+const tables = { company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files };
 export type Kind = keyof typeof tables;
 export async function remove(kind: Kind, id: number) {
   const table = tables[kind];
