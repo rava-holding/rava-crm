@@ -15,6 +15,9 @@ export const pool =
   globalForDb.__arenaNextJsPostgresqlPool ??
   new Pool({
     connectionString: databaseUrl,
+    // `timestamp` columns have no zone and Drizzle reads them as UTC, so store them in UTC too.
+    options: "-c timezone=UTC",
+    max: 5,
   });
 
 if (process.env.NODE_ENV !== "production") {

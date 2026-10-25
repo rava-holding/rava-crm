@@ -1,12 +1,30 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import localFont from "next/font/local";
+import { BRAND } from "@/lib/brand";
+import { themeScript } from "@/lib/theme";
 import "./globals.css";
 
+const vazirmatn = localFont({
+  src: "../fonts/Vazirmatn-Variable.woff2",
+  weight: "100 900",
+  display: "swap",
+  variable: "--font-vazirmatn",
+});
+
 export const metadata: Metadata = {
-  title: "هماهنگ | فضای ساده مدیریت پروژه‌ها",
-  description: "پروژه‌ها، مخاطبین، گفتگوها و پیگیری‌ها را در یک فضای کاری ساده مدیریت کنید.",
+  title: `${BRAND.name} | ${BRAND.tagline}`,
+  description: BRAND.description,
+  robots: { index: false, follow: false },
+};
+
+export const viewport: Viewport = {
+  themeColor: [{ media: "(prefers-color-scheme: light)", color: "#f6f7f7" }, { media: "(prefers-color-scheme: dark)", color: "#0e1416" }],
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  return <html lang="fa" dir="rtl"><body>{children}</body></html>;
+  return <html lang="fa" dir="rtl" className={vazirmatn.variable} suppressHydrationWarning>
+    <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
+    <body>{children}</body>
+  </html>;
 }

@@ -1,0 +1,21 @@
+[Unit]
+Description=Peyvand CRM (Next.js)
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=crm
+WorkingDirectory=/opt/crm/app
+EnvironmentFile=/opt/crm/.env
+Environment=NODE_ENV=production PORT=3100 HOSTNAME=127.0.0.1 NODE_OPTIONS=--max-old-space-size=200
+ExecStart=/usr/bin/node server.js
+Restart=always
+RestartSec=3
+MemoryMax=320M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
