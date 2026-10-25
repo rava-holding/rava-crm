@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, Pencil, Phone, Plus, Search, Sparkles, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
+import { Activity, ArrowLeft, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, Pencil, Phone, PlugZap, Plus, Search, Sparkles, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
+import { McpSection } from "@/components/McpSection";
 import { BRAND } from "@/lib/brand";
 import { PROJECT_COLORS } from "@/lib/constants";
 import { digits, formatDate, formatToday, relativeLabel, todayISO } from "@/lib/dates";
@@ -16,7 +17,7 @@ type ActivityItem = { id: number; projectId: number; kind: string; title: string
 type Followup = { id: number; projectId: number; title: string; dueDate: string; isDone: boolean; priority: string; createdAt: string };
 type StoredFile = { id: number; projectId: number; name: string; mime: string; category: string; createdAt: string };
 type Data = { projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[] };
-type Section = "overview" | "projects" | "followups" | "contacts";
+type Section = "overview" | "projects" | "followups" | "contacts" | "mcp";
 type Modal = "project" | "contact" | "activity" | "followup" | "file" | null;
 const empty: Data = { projects: [], contacts: [], activities: [], followups: [], files: [] };
 const colors = PROJECT_COLORS;
@@ -76,7 +77,7 @@ export default function HomePage() {
     } catch (e) { setError(e instanceof Error ? e.message : "خطا در ذخیره‌سازی"); return false; }
     finally { setBusy(false); }
   }
-  function navigate(next: Section) { setSection(next); setSelectedId(null); setSearch(""); setMobileMenu(false); }
+  function navigate(next: Section) { setSection(next); setSelectedId(null); setSearch(""); setMobileMenu(false); window.scrollTo({ top: 0 }); }
   function viewProject(id: number) { setSelectedId(id); setSection("projects"); setSearch(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function openModal(type: Modal, defaults: Record<string, string | number> = {}, id: number | null = null) {
     setError(""); setEditId(id); setForm(defaults); setModal(type);
@@ -112,6 +113,7 @@ export default function HomePage() {
     { key: "projects" as Section, label: "پروژه‌ها", icon: FolderKanban, count: data.projects.length },
     { key: "followups" as Section, label: "پیگیری‌ها", icon: ClipboardList, count: openTasks.length },
     { key: "contacts" as Section, label: "مخاطبین", icon: UsersRound },
+    { key: "mcp" as Section, label: "MCP", icon: PlugZap },
   ];
 
   function ProjectCard({ project }: { project: Project }) {
@@ -137,7 +139,7 @@ export default function HomePage() {
       <div className="brand"><div className="brand-mark"><Logo /></div><div><div className="brand-name">{BRAND.name}</div><div className="brand-sub">{BRAND.tagline}</div></div></div>
       <div className="sidebar-section-label">منوی اصلی</div>
       <nav className="nav-list">{nav.map(item => <button key={item.key} className={`nav-item ${section === item.key ? "nav-active" : ""}`} onClick={() => navigate(item.key)}><item.icon size={19} strokeWidth={1.8} /><span>{item.label}</span>{typeof item.count === "number" && <small>{digits(item.count)}</small>}</button>)}</nav>
-      <div className="sidebar-bottom"><div className="sidebar-help"><div className="help-icon"><Sparkles size={19} /></div><strong>دستیار هوش مصنوعی</strong><p>با اتصال MCP، از Claude یا ChatGPT بخواهید جلسه‌ها را ثبت و پیگیری‌ها را بسازد.</p></div><form className="profile" method="post" action="/api/auth/logout"><div className="profile-avatar">ا</div><div className="profile-info"><strong>فضای کاری من</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div><button type="submit" className="icon-button tiny" title="خروج"><LogOut size={17} /></button></form></div>
+      <div className="sidebar-bottom"><button type="button" className="sidebar-help" onClick={() => navigate("mcp")}><div className="help-icon"><Sparkles size={19} /></div><strong>دستیار هوش مصنوعی</strong><p>با اتصال MCP، از Claude یا ChatGPT بخواهید جلسه‌ها را ثبت و پیگیری‌ها را بسازد.</p></button><form className="profile" method="post" action="/api/auth/logout"><div className="profile-avatar">ا</div><div className="profile-info"><strong>فضای کاری من</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div><button type="submit" className="icon-button tiny" title="خروج"><LogOut size={17} /></button></form></div>
     </aside>
 
     <main className="main-content">
@@ -160,6 +162,7 @@ export default function HomePage() {
           <div className="overview-grid"><div className="overview-main"><div className="section-heading"><div><h2>پروژه‌های اخیر</h2><p>جریان کارهایی که در دست دارید</p></div><button className="text-link" onClick={() => navigate("projects")}>مشاهده همه <ArrowLeft size={17} /></button></div><div className="projects-grid">{data.projects.slice(0, 4).map(p => <ProjectCard key={p.id} project={p} />)}</div></div><div className="overview-side"><div className="section-heading"><div><h2>پیگیری‌های پیش‌رو</h2><p>چیزی از قلم نیفتد</p></div><button className="round-plus" title="پیگیری جدید" onClick={() => openModal("followup", { projectId: data.projects[0]?.id || 0 })}><Plus size={18} /></button></div><div className="panel upcoming-panel">{openTasks.length ? openTasks.slice(0, 4).map(t => <TaskRow key={t.id} task={t} compact />) : <EmptyState icon={CheckCircle2} title="همه‌چیز انجام شده!" text="پیگیری بازی ندارید." />}<button className="panel-footer-link" onClick={() => navigate("followups")}>همه پیگیری‌ها <ArrowLeft size={16} /></button></div><div className="mini-note"><div className="mini-note-icon"><Sparkles size={19} /></div><div><strong>فضای ذهنی آزادتر</strong><p>هر نکته‌ای از جلسه یا گفتگو را داخل پروژه‌اش ثبت کنید تا همیشه دم دست باشد.</p></div></div></div></div>
         </> : section === "projects" ? <><div className="page-heading"><div><div className="eyebrow">مدیریت پروژه‌ها</div><h1>پروژه‌ها</h1><p>همه پروژه‌ها و مسیر پیشرفت‌شان، در یک جا.</p></div><button className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={19} /> پروژه جدید</button></div><div className="list-toolbar"><div className="filter-tabs">{["همه", "در حال انجام", "در انتظار", "تکمیل شده"].map(s => <button key={s} className={statusFilter === s ? "filter-active" : ""} onClick={() => setStatusFilter(s)}>{s}</button>)}</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی پروژه..." value={search} onChange={e => setSearch(e.target.value)} /></div></div>{visibleProjects.length ? <div className="projects-grid all-projects">{visibleProjects.map(p => <ProjectCard key={p.id} project={p} />)}</div> : <EmptyState icon={FolderKanban} title="پروژه‌ای پیدا نشد" text="جستجو یا فیلتر را تغییر دهید، یا پروژه جدیدی بسازید." />}</>
         : section === "followups" ? <><div className="page-heading"><div><div className="eyebrow">کارهای پیش‌رو</div><h1>پیگیری‌ها</h1><p>قدم‌های بعدی را مشخص کنید و چیزی را از یاد نبرید.</p></div><button className="button-primary" onClick={() => openModal("followup", { projectId: data.projects[0]?.id || 0 })}><Plus size={19} /> پیگیری جدید</button></div><div className="list-toolbar"><div className="filter-tabs">{["باز", "انجام‌شده", "همه"].map(s => <button key={s} className={taskFilter === s ? "filter-active" : ""} onClick={() => setTaskFilter(s)}>{s}</button>)}</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی پیگیری..." value={search} onChange={e => setSearch(e.target.value)} /></div></div><div className="panel full-list-panel">{visibleTasks.length ? visibleTasks.map(t => <TaskRow key={t.id} task={t} />) : <EmptyState icon={CheckCircle2} title="پیگیری‌ای پیدا نشد" text="فعلاً کاری در این بخش ندارید." />}</div></>
+        : section === "mcp" ? <McpSection onCopied={setToast} />
         : <><div className="page-heading"><div><div className="eyebrow">ارتباطات شما</div><h1>مخاطبین</h1><p>افراد مهم هر پروژه را همیشه در دسترس داشته باشید.</p></div><button className="button-primary" onClick={() => openModal("contact")}><Plus size={19} /> مخاطب جدید</button></div><div className="list-toolbar contacts-toolbar"><div className="list-count">{digits(data.contacts.length)} مخاطب در فضای کاری</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی مخاطب..." value={search} onChange={e => setSearch(e.target.value)} /></div></div><div className="contacts-grid">{visibleContacts.map(c => <div className="contact-card" key={c.id}><div className="contact-card-top"><div className="contact-avatar large">{initials(c.name)}</div><div className="card-actions"><button className="icon-button tiny" title="ویرایش مخاطب" onClick={() => editContact(c)}><Pencil size={15} /></button><button className="icon-button tiny danger-on-hover" title="حذف مخاطب" onClick={() => remove("contact", c.id, c.name)}><Trash2 size={16} /></button></div></div><h3>{c.name}</h3><p>{c.role || "مخاطب"} {c.company ? `· ${c.company}` : ""}</p><div className="contact-divider" /><div className="contact-lines">{c.phone && <a href={`tel:${c.phone}`}><Phone size={16} />{c.phone}</a>}{c.email && <a href={`mailto:${c.email}`}><Mail size={16} />{c.email}</a>}{c.projectId && <button onClick={() => viewProject(c.projectId!)}><FolderKanban size={16} />{projectFor(c.projectId)?.name || "پروژه"}</button>}</div></div>)}</div>{!visibleContacts.length && <EmptyState icon={UsersRound} title="مخاطبی پیدا نشد" text="مخاطب جدید اضافه کنید یا عبارت جستجو را تغییر دهید." />}</>}
       </div>
     </main>
