@@ -121,11 +121,22 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
         </ol>
       </section>
       <section className="panel mcp-panel">
-        <div className="mcp-panel-head"><div className="mcp-icon"><Bot size={20} /></div><div><h2>ChatGPT</h2><p>نیاز به حالت Developer</p></div></div>
+        <div className="mcp-panel-head"><div className="mcp-icon"><Bot size={20} /></div><div><h2>ChatGPT</h2><p>اپ دسکتاپ مک یا نسخه‌ی وب</p></div></div>
+        <h3 className="mcp-subhead">اپ دسکتاپ (Settings ← MCP)</h3>
+        <ol className="mcp-steps">
+          <li>در فیلد <b>URL</b> فقط آدرس اتصال بالا را بچسبان.</li>
+          <li><b>Bearer token env var</b>، <b>Headers</b> و <b>Headers from environment variables</b> را <b>خالی</b> بگذار؛ توکن داخل خود آدرس است. (متن خاکستری MCP_BEARER_TOKEN فقط نمونه است.)</li>
+          <li><b>Save</b> را بزن و در گفتگوی جدید، از منوی ابزارها {BRAND.name} را روشن کن.</li>
+        </ol>
+        <details className="mcp-alt"><summary>روش جایگزین: آدرس بدون توکن + هدر</summary>
+          <p>اگر نمی‌خواهی توکن در آدرس باشد: این آدرس را در URL بگذار و در Headers یک هدر با کلید <code>Authorization</code> و مقدار زیر اضافه کن.</p>
+          <CodeBlock text={`${origin}/api/mcp`} onCopied={onCopied} />
+          <CodeBlock text={`Bearer ${token}`} mask={reveal ? `Bearer ${token}` : `Bearer ${token.slice(0, 4)}${"•".repeat(16)}${token.slice(-4)}`} onCopied={onCopied} />
+        </details>
+        <h3 className="mcp-subhead">نسخه‌ی وب (chatgpt.com)</h3>
         <ol className="mcp-steps">
           <li>در <b>Settings ← Apps &amp; Connectors ← Advanced</b> گزینه‌ی <b>Developer mode</b> را روشن کن.</li>
-          <li>در همان بخش روی <b>Create</b> بزن.</li>
-          <li>آدرس اتصال را در <b>MCP Server URL</b> بگذار و Authentication را <b>No authentication</b> انتخاب کن.</li>
+          <li>روی <b>Create</b> بزن، آدرس اتصال را در <b>MCP Server URL</b> بگذار و Authentication را <b>No authentication</b> انتخاب کن.</li>
           <li>در گفتگو، از منوی + همین connector را انتخاب کن.</li>
         </ol>
       </section>

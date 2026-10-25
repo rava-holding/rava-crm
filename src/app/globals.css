@@ -493,6 +493,12 @@ a { text-decoration: none; color: inherit; }
 .code-block pre { flex: 1; min-width: 0; margin: 0; padding: 6px 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; line-height: 1.7; color: var(--text); white-space: pre-wrap; word-break: break-all; text-align: left; }
 .prompt-preview { margin: 0; background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: 10px; padding: 14px 16px; font-family: inherit; font-size: 13px; line-height: 2; color: var(--text-2); white-space: pre-wrap; word-break: break-word; }
 .mcp-warning { display: flex; align-items: center; gap: 7px; margin-top: 12px; font-size: 12px; color: var(--warning); }
+.mcp-subhead { font-size: 13.5px; font-weight: 800; color: var(--text); margin: 4px 0 8px; }
+.mcp-subhead:not(:first-of-type) { margin-top: 18px; }
+.mcp-alt { margin: 12px 0 4px; font-size: 13px; color: var(--text-2); }
+.mcp-alt summary { cursor: pointer; color: var(--primary); font-weight: 700; }
+.mcp-alt p { line-height: 1.9; margin: 8px 0; }
+.mcp-alt .code-block { margin-top: 8px; }
 .mcp-steps { margin: 0; padding: 0 22px 0 0; list-style: persian; display: grid; gap: 9px; font-size: 13.5px; line-height: 1.9; color: var(--text-2); }
 .mcp-steps b { color: var(--text); font-weight: 700; }
 .mcp-steps li::marker { color: var(--primary); font-weight: 800; }
