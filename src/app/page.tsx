@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
 import { Activity, ArrowLeft, Building2, Globe, MapPin, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, Pencil, Phone, PlugZap, Plus, Search, Sparkles, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
@@ -23,14 +23,28 @@ type Modal = "company" | "project" | "contact" | "activity" | "followup" | "file
 const empty: Data = { companies: [], projects: [], contacts: [], activities: [], followups: [], files: [] };
 const colors = PROJECT_COLORS;
 const byDue = (a: Followup, b: Followup) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
+
+// The current page lives in the URL hash (#/projects/3) so refresh, back/forward and shared links keep the place.
+const SECTIONS: Section[] = ["overview", "projects", "companies", "followups", "contacts", "mcp"];
+function parseHash(hash: string): { section: Section; id: number | null } {
+  const [, name, rawId] = hash.replace(/^#/, "").split("/");
+  const section = SECTIONS.find(x => x === name) ?? "overview";
+  const id = Number(rawId);
+  return { section, id: (section === "projects" || section === "companies") && id > 0 ? id : null };
+}
+const subscribeHash = (cb: () => void) => { window.addEventListener("hashchange", cb); return () => window.removeEventListener("hashchange", cb); };
+const readHash = () => window.location.hash;
+const go = (section: Section, id?: number | null) => { window.location.hash = id ? `/${section}/${id}` : section === "overview" ? "" : `/${section}`; };
+
 const initials = (name: string) => name.trim().split(" ").slice(0, 2).map(s => s[0]).join("");
 
 export default function HomePage() {
   const [data, setData] = useState<Data>(empty);
   const [loading, setLoading] = useState(true);
-  const [section, setSection] = useState<Section>("overview");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [companyId, setCompanyId] = useState<number | null>(null);
+  const hash = useSyncExternalStore(subscribeHash, readHash, () => "");
+  const { section, id: routeId } = parseHash(hash);
+  const selectedId = section === "projects" ? routeId : null;
+  const companyId = section === "companies" ? routeId : null;
   const [modal, setModal] = useState<Modal>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<Record<string, string | number>>({});
@@ -84,9 +98,9 @@ export default function HomePage() {
     } catch (e) { setError(e instanceof Error ? e.message : "خطا در ذخیره‌سازی"); return false; }
     finally { setBusy(false); }
   }
-  function navigate(next: Section) { setSection(next); setSelectedId(null); setCompanyId(null); setSearch(""); setMobileMenu(false); window.scrollTo({ top: 0 }); }
-  function viewCompany(id: number) { setCompanyId(id); setSelectedId(null); setSection("companies"); setSearch(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
-  function viewProject(id: number) { setSelectedId(id); setSection("projects"); setSearch(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function navigate(next: Section) { go(next); setSearch(""); setMobileMenu(false); window.scrollTo({ top: 0 }); }
+  function viewCompany(id: number) { go("companies", id); setSearch(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function viewProject(id: number) { go("projects", id); setSearch(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
   function openModal(type: Modal, defaults: Record<string, string | number> = {}, id: number | null = null) {
     setError(""); setEditId(id); setForm(defaults); setModal(type);
   }
@@ -119,8 +133,8 @@ export default function HomePage() {
   async function remove(kind: string, id: number, label: string) {
     if (!window.confirm(`«${label}» حذف شود؟`)) return;
     const done = await action(`${kind}.delete`, { id }, "آیتم حذف شد");
-    if (done && kind === "project") setSelectedId(null);
-    if (done && kind === "company") setCompanyId(null);
+    if (done && kind === "project") go("projects");
+    if (done && kind === "company") go("companies");
   }
 
   const nav = [
@@ -182,7 +196,7 @@ export default function HomePage() {
       <div className="content-wrap">
         {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
         {loading ? <div className="loading-state"><div className="spinner" />در حال آماده‌سازی فضای کاری...</div> : selected ? <>
-          <div className="back-line"><button onClick={() => setSelectedId(null)}><ArrowRight size={17} /> بازگشت به پروژه‌ها</button></div>
+          <div className="back-line"><button onClick={() => go("projects")}><ArrowRight size={17} /> بازگشت به پروژه‌ها</button></div>
           <div className="detail-header"><div className="detail-heading"><div className="detail-icon" style={{ backgroundColor: `${selected.color}1c`, color: selected.color }}><FolderKanban size={28} strokeWidth={1.7} /></div><div><div className="eyebrow">جزئیات پروژه</div><h1>{selected.name}</h1><p>{selected.companyId ? <button type="button" className="inline-link" onClick={() => viewCompany(selected.companyId!)}><Building2 size={14} />{selected.client}</button> : selected.client} <span className="small-dot">•</span> {selected.description || "بدون توضیحات"}</p></div></div><div className="detail-actions"><button className="button-secondary" onClick={() => editProject(selected)}><Pencil size={16} /> ویرایش پروژه</button><button className="icon-button bordered danger-on-hover" title="حذف پروژه" onClick={() => remove("project", selected.id, selected.name)}><Trash2 size={17} /></button></div></div>
           <div className="detail-summary"><div><span>وضعیت پروژه</span><strong className={`status status-${selected.status === "تکمیل شده" ? "done" : selected.status === "در انتظار" ? "waiting" : "active"}`}><span className="status-dot" />{selected.status}</strong></div><div><span>میزان پیشرفت</span><strong>{digits(selected.progress)}٪</strong></div><div><span>موعد تحویل</span><strong>{formatDate(selected.dueDate, true)}</strong></div><div><span>پیگیری‌های باز</span><strong>{digits(projectTasks(selected.id).filter(t => !t.isDone).length)} مورد</strong></div></div>
           <div className="detail-grid"><div className="detail-main-col">
@@ -192,7 +206,7 @@ export default function HomePage() {
             <section className="panel detail-panel"><div className="panel-head"><div><h2>فایل‌ها و قراردادها</h2><p>همه اسناد مرتبط با این پروژه</p></div><button className="button-soft" onClick={() => openModal("file", { category: "فایل" })}><Plus size={17} /> افزودن فایل</button></div><div className="file-list">{data.files.filter(f => f.projectId === selected.id).length ? data.files.filter(f => f.projectId === selected.id).map(f => <div className="file-row" key={f.id}><div className="file-icon"><FileText size={20} /></div><div className="file-meta"><strong>{f.name}</strong><span>{f.category} · {formatDate(f.createdAt)}</span></div><a className="icon-button tiny" href={`/api/files/${f.id}`} download={f.name} title="دانلود"><Download size={17} /></a><button className="icon-button tiny danger-on-hover" title="حذف" onClick={() => remove("file", f.id, f.name)}><Trash2 size={16} /></button></div>) : <EmptyState icon={Paperclip} title="فایلی وجود ندارد" text="قراردادها و فایل‌های پروژه را اینجا نگه دارید." />}</div></section>
           </div><div className="detail-side-col"><section className="panel detail-panel"><div className="panel-head"><div><h2>پیگیری‌ها</h2><p>کارهایی که باید انجام شوند</p></div><button className="icon-button bordered" title="افزودن پیگیری" onClick={() => openModal("followup", { projectId: selected.id })}><Plus size={18} /></button></div><div className="side-task-list">{projectTasks(selected.id).length ? projectTasks(selected.id).map(t => <TaskRow key={t.id} task={t} compact />) : <EmptyState icon={CheckCircle2} title="پیگیری‌ای ثبت نشده" text="اولین پیگیری را اضافه کنید." />}</div></section><section className="panel detail-panel"><div className="panel-head"><div><h2>مخاطبین پروژه</h2><p>افراد مرتبط با این پروژه</p></div><button className="icon-button bordered" title="افزودن مخاطب" onClick={() => openModal("contact", { projectId: selected.id, company: selected.client })}><Plus size={18} /></button></div><div className="side-contacts">{data.contacts.filter(c => c.projectId === selected.id).length ? data.contacts.filter(c => c.projectId === selected.id).map(c => <div className="side-contact" key={c.id}><div className="contact-avatar">{initials(c.name)}</div><button type="button" title="ویرایش مخاطب" onClick={() => editContact(c)}><strong>{c.name}</strong><span>{c.role || c.company}</span></button><a href={c.phone ? `tel:${c.phone}` : c.email ? `mailto:${c.email}` : undefined} title="تماس"><Phone size={16} /></a></div>) : <EmptyState icon={UsersRound} title="مخاطبی ثبت نشده" text="مخاطبین پروژه را اضافه کنید." />}</div></section></div></div>
         </> : selectedCompany ? <>
-          <div className="back-line"><button onClick={() => setCompanyId(null)}><ArrowRight size={17} /> بازگشت به شرکت‌ها</button></div>
+          <div className="back-line"><button onClick={() => go("companies")}><ArrowRight size={17} /> بازگشت به شرکت‌ها</button></div>
           <div className="detail-header"><div className="detail-heading"><div className="detail-icon company-detail-icon"><Building2 size={28} strokeWidth={1.7} /></div><div><div className="eyebrow">شرکت</div><h1>{selectedCompany.name}</h1><p>{selectedCompany.industry || "حوزه‌ی فعالیت ثبت نشده"}</p></div></div><div className="detail-actions"><button className="button-secondary" onClick={() => editCompany(selectedCompany)}><Pencil size={16} /> ویرایش شرکت</button><button className="icon-button bordered danger-on-hover" title="حذف شرکت (پروژه‌ها و مخاطب‌ها می‌مانند)" onClick={() => remove("company", selectedCompany.id, selectedCompany.name)}><Trash2 size={17} /></button></div></div>
           <div className="detail-summary"><div><span>پروژه‌ها</span><strong>{digits(companyProjects(selectedCompany.id).length)} پروژه</strong></div><div><span>پروژه‌های فعال</span><strong>{digits(companyProjects(selectedCompany.id).filter(p => p.status === "در حال انجام").length)} پروژه</strong></div><div><span>پیگیری‌های باز</span><strong>{digits(companyOpenTasks(selectedCompany.id).length)} مورد</strong></div><div><span>مخاطبین</span><strong>{digits(data.contacts.filter(c => c.companyId === selectedCompany.id).length)} نفر</strong></div></div>
           <div className="detail-grid"><div className="detail-main-col">
