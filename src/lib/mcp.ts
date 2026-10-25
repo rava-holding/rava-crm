@@ -126,7 +126,7 @@ export const mcpHandler = createMcpHandler(server => {
   }, ({ search }) => run(() => crm.searchContacts(search)));
 
   const contactFields = {
-    name: z.string().optional(), role: z.string().optional(), ...companyRef,
+    name: z.string().optional(), role: z.string().optional(), ...companyRef, company: z.string().optional().describe("Deprecated alias of companyName"),
     phone: z.string().optional(), email: z.string().optional(), projectId: id.nullable().optional().describe("Related project, or null for none"),
   };
   server.registerTool("create_contact", {
