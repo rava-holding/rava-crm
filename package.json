@@ -13,6 +13,7 @@
     "dotenv": "17.3.1",
     "drizzle-orm": "0.45.2",
     "lucide-react": "^1.61.0",
+    "mammoth": "^1.13.0",
     "mcp-handler": "^2.3.0",
     "next": "16.2.6",
     "pg": "8.20.0",
@@ -20,6 +21,7 @@
     "react-date-object": "^2.1.9",
     "react-dom": "19.2.6",
     "react-multi-date-picker": "^4.5.2",
+    "unpdf": "^1.9.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {

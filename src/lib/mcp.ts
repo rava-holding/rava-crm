@@ -2,6 +2,7 @@ import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
 import * as crm from "@/lib/crm";
 import { toJalaliISO } from "@/lib/dates";
+import { guessMime, readContent, toDataUrl } from "@/lib/file-content";
 import { BRAND } from "@/lib/brand";
 
 // MCP server: lets Claude / ChatGPT read and update the CRM. No delete tools on purpose.
@@ -19,10 +20,13 @@ function withJalali(value: unknown): unknown {
   return out;
 }
 
-type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
-async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
+type Content = { type: "text"; text: string } | { type: "image"; data: string; mimeType: string };
+type ToolResult = { content: Content[]; isError?: boolean };
+async function run(fn: () => Promise<unknown>, raw = false): Promise<ToolResult> {
   try {
-    return { content: [{ type: "text", text: JSON.stringify(withJalali(await fn()), null, 1) }] };
+    const value = await fn();
+    if (raw) return value as ToolResult;
+    return { content: [{ type: "text", text: JSON.stringify(withJalali(value), null, 1) }] };
   } catch (error) {
     if (error instanceof crm.CrmError) return { isError: true, content: [{ type: "text", text: error.message }] };
     console.error("MCP tool error", error);
@@ -33,6 +37,7 @@ async function run(fn: () => Promise<unknown>): Promise<ToolResult> {
 const id = z.number().int().positive();
 const dateArg = z.string().describe("Date as YYYY-MM-DD. Jalali (e.g. 1405-08-10) or Gregorian (2026-10-31) both accepted. Empty string clears it.");
 const status = z.enum(crm.PROJECT_STATUSES).describe("Project status");
+const colorArg = z.string().regex(/^#[0-9a-fA-F]{6}$/).describe(`Project color as hex. App palette: ${crm.PROJECT_COLORS.join(", ")} (teal, amber, blue, purple, pink); any #RRGGBB works.`);
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -43,6 +48,7 @@ Data model: projects (one per client engagement) → contacts, activities (meeti
 - Project statuses: ${crm.PROJECT_STATUSES.join(" / ")}. Activity kinds: ${crm.ACTIVITY_KINDS.join(" / ")}. Priorities: ${crm.PRIORITIES.join(" / ")}.
 - Start with crm_overview for "what's on my plate" questions. Look projects up by name with list_projects before creating new ones to avoid duplicates.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
+- Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
 - There are no delete tools; tell the user to delete from the web app if needed.`;
 
 export const mcpHandler = createMcpHandler(server => {
@@ -69,16 +75,16 @@ export const mcpHandler = createMcpHandler(server => {
     description: "Create a new project for a client.",
     inputSchema: z.object({
       name: z.string().min(1), client: z.string().optional(), description: z.string().optional(),
-      status: status.optional(), progress: z.number().min(0).max(100).optional(), dueDate: dateArg.optional(),
+      status: status.optional(), progress: z.number().min(0).max(100).optional(), dueDate: dateArg.optional(), color: colorArg.optional(),
     }), annotations: write,
   }, args => run(() => crm.createProject(args)));
 
   server.registerTool("update_project", {
     title: "Update project",
-    description: "Update some fields of a project (only the fields you pass are changed), e.g. status, progress percent or due date.",
+    description: "Update some fields of a project (only the fields you pass are changed), e.g. status, progress percent, due date or color.",
     inputSchema: z.object({
       projectId: id, name: z.string().optional(), client: z.string().optional(), description: z.string().optional(),
-      status: status.optional(), progress: z.number().min(0).max(100).optional(), dueDate: dateArg.optional(),
+      status: status.optional(), progress: z.number().min(0).max(100).optional(), dueDate: dateArg.optional(), color: colorArg.optional(),
     }), annotations: write,
   }, ({ projectId, ...args }) => run(() => crm.updateProject(projectId, args)));
 
@@ -123,4 +129,41 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Update follow-up", description: "Change a follow-up's title, due date, priority, or mark it done/undone (isDone).",
     inputSchema: z.object({ followupId: id, title: z.string().optional(), dueDate: dateArg.optional(), priority: z.enum(crm.PRIORITIES).optional(), isDone: z.boolean().optional() }), annotations: write,
   }, ({ followupId, ...args }) => run(() => crm.updateFollowup(followupId, args)));
-}, { serverInfo: { name: "peyvand-crm", version: "1.0.0" }, instructions });
+  server.registerTool("list_files", {
+    title: "List files",
+    description: "List stored files (contracts, meeting attachments, etc.) with their project, optionally for one project and/or matching a search over file name, category, project or client. Use read_file to open one.",
+    inputSchema: z.object({ projectId: id.optional(), search: z.string().optional() }), annotations: readOnly,
+  }, ({ projectId, search }) => run(() => crm.listFiles({ projectId, search })));
+
+  server.registerTool("read_file", {
+    title: "Read file",
+    description: "Open a stored file and return its content: text extracted from PDF and Word (.docx), plain text/CSV/Markdown as-is, and images as images. Long text is truncated.",
+    inputSchema: z.object({ fileId: id }), annotations: readOnly,
+  }, ({ fileId }) => run(async () => {
+    const file = await crm.getFile(fileId);
+    const content = await readContent(file);
+    const header = `فایل «${file.name}» (${file.category}، ${file.mime}) از پروژه‌ی ${file.projectId}`;
+    if (content.kind === "image") return { content: [{ type: "text", text: header }, { type: "image", data: content.base64, mimeType: content.mime }] };
+    if (content.kind === "unsupported") return { content: [{ type: "text", text: `${header}\n${content.reason}` }] };
+    const meta = [content.pages ? `${content.pages} صفحه` : "", content.truncated ? "متن طولانی بود و کوتاه شد" : ""].filter(Boolean).join(" · ");
+    return { content: [{ type: "text", text: `${header}${meta ? ` — ${meta}` : ""}\n\n${content.text}` }] };
+  }, true));
+
+  server.registerTool("attach_file", {
+    title: "Attach file",
+    description: "Save a file to a project, e.g. meeting minutes, a proposal draft or a CSV you wrote. Send text files with encoding \"text\" (default); binary files as base64 with encoding \"base64\". Max ~5MB.",
+    inputSchema: z.object({
+      projectId: id,
+      name: z.string().min(1).describe("File name with extension, e.g. صورتجلسه-۱۴۰۵-۰۸-۰۴.md"),
+      content: z.string().min(1),
+      encoding: z.enum(["text", "base64"]).optional(),
+      mime: z.string().optional().describe("MIME type; guessed from the extension when omitted"),
+      category: z.enum(crm.FILE_CATEGORIES).optional(),
+    }), annotations: write,
+  }, ({ projectId, name, content, encoding = "text", mime, category }) => run(() => {
+    const type = mime || guessMime(name);
+    const dataUrl = toDataUrl(content, encoding, type);
+    if (!dataUrl) throw new crm.CrmError("محتوای base64 نامعتبر است.");
+    return crm.createFile({ projectId, name, mime: type, dataUrl, category });
+  }));
+}, { serverInfo: { name: "peygir-crm", version: "1.1.0" }, instructions });

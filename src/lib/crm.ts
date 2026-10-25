@@ -99,6 +99,16 @@ export async function overview() {
   };
 }
 
+export async function listFiles(filter: { projectId?: number; search?: string } = {}) {
+  const conditions = [];
+  if (filter.projectId) conditions.push(eq(files.projectId, filter.projectId));
+  if (filter.search) conditions.push(or(ilike(files.name, `%${filter.search}%`), ilike(files.category, `%${filter.search}%`), ilike(projects.name, `%${filter.search}%`), ilike(projects.client, `%${filter.search}%`)));
+  return db.select({ ...fileMeta, projectName: projects.name, client: projects.client })
+    .from(files).innerJoin(projects, eq(files.projectId, projects.id))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(files.createdAt), desc(files.id));
+}
+
 export async function getFile(id: number) {
   return one(db.select().from(files).where(eq(files.id, id)), "فایل پیدا نشد.");
 }
@@ -176,7 +186,7 @@ export async function createFile(input: Input) {
   const name = text(input.name), dataUrl = text(input.dataUrl);
   if (!name || !dataUrl.startsWith("data:")) throw new CrmError("فایل نامعتبر است.");
   if (dataUrl.length > MAX_FILE_DATA_URL) throw new CrmError("حجم فایل باید کمتر از ۵ مگابایت باشد.");
-  await db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") });
+  return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
 const tables = { project: projects, contact: contacts, activity: activities, followup: followups, file: files };

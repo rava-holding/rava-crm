@@ -1,5 +1,5 @@
 [Unit]
-Description=Peyvand CRM (Next.js)
+Description=Peygir CRM (Next.js)
 After=network.target postgresql.service
 Wants=postgresql.service
 

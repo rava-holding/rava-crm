@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { Bot, Check, CircleCheck, Copy, Eye, EyeOff, LoaderCircle, MessageSquareText, PlugZap, ShieldAlert, Terminal, TriangleAlert } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 
-const SERVER_NAME = "peyvand";
+const SERVER_NAME = "peygir";
 
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); return true; } catch {}
