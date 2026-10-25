@@ -11,6 +11,8 @@ Environment=NODE_ENV=production PORT=3100 HOSTNAME=127.0.0.1 NODE_OPTIONS=--max-
 ExecStart=/usr/bin/node server.js
 Restart=always
 RestartSec=3
+TimeoutStopSec=10
+KillMode=mixed
 MemoryMax=320M
 NoNewPrivileges=true
 ProtectSystem=strict
