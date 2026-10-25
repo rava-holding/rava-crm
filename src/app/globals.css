@@ -210,10 +210,10 @@ a { text-decoration: none; color: inherit; }
 .task-check:hover { border-color: var(--primary); }
 .task-check.checked { background: var(--primary-solid); border-color: var(--primary-solid); }
 .task-info { min-width: 0; flex: 1; }
-.task-name { display: flex; align-items: center; gap: 6px; max-width: 100%; border: 0; background: none; padding: 0; text-align: right; color: var(--text); font-weight: 700; font-size: 13.5px; line-height: 1.7; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-name { display: block; max-width: 100%; border: 0; background: none; padding: 0; text-align: right; color: var(--text); font-weight: 700; font-size: 13.5px; line-height: 1.7; overflow-wrap: anywhere; }
 .task-name:hover { color: var(--primary); }
 .task-name.struck { text-decoration: line-through; color: var(--faint); }
-.priority-badge { flex: none; font-size: 10.5px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 6px; line-height: 1.8; }
+.priority-badge { display: inline-block; margin-left: 6px; vertical-align: 1px; font-size: 10.5px; font-weight: 700; color: var(--accent); background: var(--accent-soft); border-radius: 5px; padding: 0 6px; line-height: 1.8; }
 .task-project { background: none; border: 0; padding: 0; color: var(--faint); font-size: 12px; display: block; text-align: right; margin-top: 2px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .task-project:hover { color: var(--primary); }
 .task-end { display: flex; align-items: center; gap: 6px; }
@@ -274,7 +274,7 @@ a { text-decoration: none; color: inherit; }
 .detail-summary strong:not(.status) { font-size: 15px; color: var(--text); }
 .detail-summary .status { align-self: flex-start; }
 .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 20px; align-items: start; }
-.detail-main-col, .detail-side-col { display: grid; gap: 20px; min-width: 0; }
+.detail-main-col, .detail-side-col { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; min-width: 0; }
 .detail-panel { padding: 20px; }
 .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
 .timeline { padding-top: 2px; }
