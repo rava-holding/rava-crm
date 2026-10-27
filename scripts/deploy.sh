@@ -8,8 +8,8 @@ APP=/opt/crm
 
 echo "▸ typecheck"; npx tsc --noEmit
 echo "▸ build"; npx next build
-echo "▸ uploading app (the slow step; progress below)"
-rsync -az --info=progress2 --delete --exclude '.env*' --exclude 'node_modules/@img/sharp-*darwin*' .next/standalone/ "$HOST:$APP/app/"
+echo "▸ uploading app (the slow step, can take a few minutes; summary prints when done)"
+rsync -az --stats --delete --exclude '.env*' --exclude 'node_modules/@img/sharp-*darwin*' .next/standalone/ "$HOST:$APP/app/"
 rsync -az --delete .next/static/ "$HOST:$APP/app/.next/static/"
 rsync -az --delete drizzle/ "$HOST:$APP/drizzle/"
 rsync -az deploy/migrate.sh "$HOST:$APP/migrate.sh"
