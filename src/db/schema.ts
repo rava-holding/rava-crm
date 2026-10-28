@@ -60,6 +60,7 @@ export const followups = pgTable("followups", {
   assignee: text("assignee").notNull().default(""),
   sharedWithClient: boolean("shared_with_client").notNull().default(false),
   doneByClientUserId: integer("done_by_client_user_id"),
+  completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

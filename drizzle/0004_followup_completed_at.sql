@@ -1,0 +1,1 @@
+ALTER TABLE "followups" ADD COLUMN "completed_at" timestamp;

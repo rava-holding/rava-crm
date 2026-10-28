@@ -32,7 +32,7 @@ export function CompanyPortalPanel({ company, entries, users, comments, approval
 
   return <>
     <section className="panel detail-panel"><div className="panel-head"><div><h2>ساعت‌ها</h2><p>ساعت کار ثبت‌شده روی پروژه‌های این شرکت</p></div>
-      <div className="pp-actions"><button className="button-soft" onClick={onAddTime}><Clock3 size={16} /> ثبت ساعت</button><button className="button-primary" onClick={onWeekly}><Mail size={16} /> ارسال گزارش هفتگی</button></div></div>
+      <div className="pp-actions"><button className="button-soft" onClick={onAddTime}><Clock3 size={16} /> ثبت ساعت</button><button className="button-primary" onClick={onWeekly}><Mail size={16} /> ارسال گزارش</button></div></div>
       <div className="pp-grid">
         <div className="pp-line"><span>{monthLabel(now)}</span><b>{formatHours(monthMinutes)}{cap ? ` از ${formatHours(cap)}` : ""}</b></div>
         {cap > 0 && <div className="progress-track"><div style={{ width: `${Math.min(100, Math.round((monthMinutes / cap) * 100))}%`, backgroundColor: monthMinutes > cap ? "var(--danger)" : "var(--primary-solid)" }} /></div>}

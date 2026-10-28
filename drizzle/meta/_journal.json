@@ -29,6 +29,13 @@
       "when": 1793186720328,
       "tag": "0003_client_primary_recipient",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1793195618828,
+      "tag": "0004_followup_completed_at",
+      "breakpoints": true
     }
   ]
 }

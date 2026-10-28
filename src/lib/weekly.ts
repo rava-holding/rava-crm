@@ -1,45 +1,59 @@
 import { appUrl, button, esc, layout, mailConfigured, ownerEmail, sendMail, type Attachment } from "@/lib/email";
-import { buildWeeklyReport, listClientUsers, recordReportEmail, type WeeklyReport } from "@/lib/portal";
+import { buildReport, listClientUsers, recordReportEmail, type Report, type ReportOptions } from "@/lib/portal";
 import { CrmError } from "@/lib/crm";
 import { formatDate, formatHours, relativeLabel } from "@/lib/dates";
+import { noteExcerpt } from "@/lib/markdown";
 import { renderReportPdf } from "@/lib/pdf";
 
-const range = (r: WeeklyReport) => `${formatDate(r.week.start)} تا ${formatDate(r.week.end, true)}`;
+// Report emails for any period (week, month, season, whole engagement, custom): summary in the email, details in the PDF.
 
-/** Plain-text weekly summary, auto-generated from the week's entries (shown in the preview, sent in the email). */
-export function weeklySummaryText(r: WeeklyReport) {
-  if (!r.totalMinutes) return "در این هفته ساعتی ثبت نشده است.";
-  const lines = [`این هفته مجموعاً ${formatHours(r.totalMinutes)} ساعت کار انجام شد.`];
-  if (r.byPerson.length > 1) lines.push(`سهم هر نفر: ${r.byPerson.map(p => `${p.name} ${formatHours(p.minutes)}`).join("، ")}`);
-  for (const p of r.projects) {
-    lines.push("", `${p.name} (${formatHours(p.minutes)} ساعت)`);
-    for (const item of p.items) lines.push(`- ${item}`);
-    if (p.moreItems) lines.push(`- و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل PDF)`);
+export const reportTitle = (r: Report) => `${r.period.title} — ${r.period.label}`;
+const hasHours = (r: Report) => r.totalMinutes > 0;
+
+/** Plain-text summary, auto-generated from the period's hours, completed tasks and the chosen activities. */
+export function reportSummaryText(r: Report) {
+  const lines: string[] = [];
+  if (hasHours(r)) {
+    lines.push(`در این بازه مجموعاً ${formatHours(r.totalMinutes)} ساعت کار انجام شد.`);
+    if (r.byPerson.length > 1) lines.push(`سهم هر نفر: ${r.byPerson.map(p => `${p.name} ${formatHours(p.minutes)}`).join("، ")}`);
+    for (const p of r.projects) {
+      lines.push("", `${p.name} (${formatHours(p.minutes)} ساعت)`);
+      for (const item of p.items) lines.push(`- ${item}`);
+      if (p.moreItems) lines.push(`- و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل PDF)`);
+    }
   }
-  return lines.join("\n");
+  if (r.activities.included.length) { lines.push("", "گزارش فعالیت‌ها:"); for (const a of r.activities.included) lines.push(`- ${a.title}`); }
+  if (r.completedTasks.length) { lines.push("", "کارهای انجام‌شده:"); for (const t of r.completedTasks) lines.push(`- ${t.title}`); }
+  return lines.length ? lines.join("\n") : "در این بازه ساعت یا فعالیتی برای گزارش ثبت نشده است.";
 }
+export const weeklySummaryText = reportSummaryText;
 
-export function weeklyHtml(r: WeeklyReport, note: string, summary: string) {
+export function reportHtml(r: Report, note: string, summary: string) {
   const link = `${appUrl()}/client/${r.company.id}`;
-  const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)} تا امروز: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? ' — <b style="color:#c2413b">از سقف گذشته و نیازمند تایید شماست</b>' : ""}</p>` : "";
-  const projects = r.projects.map(p => `<div style="margin:14px 0 4px"><b>${esc(p.name)}</b> <span style="color:#6f7d82">(${formatHours(p.minutes)} ساعت)</span></div><ul style="margin:0;padding:0 20px 0 0">${p.items.map(i => `<li>${esc(i)}</li>`).join("")}${p.moreItems ? `<li style="color:#6f7d82">و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل پیوست)</li>` : ""}</ul>`).join("");
-  const people = r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : "";
+  const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)}: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? ' — <b style="color:#c2413b">از سقف گذشته و نیازمند تایید شماست</b>' : ""}</p>` : "";
+  const hours = hasHours(r) ? `<p style="font-size:16px;margin:12px 0 6px">مجموع ساعت: <b>${formatHours(r.totalMinutes)}</b></p>
+${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${cap}
+${r.byMonth.length > 1 ? `<p style="margin:6px 0;color:#6f7d82">${r.byMonth.map(m => `${esc(m.label)}: ${formatHours(m.minutes)}`).join(" · ")}</p>` : ""}
+${r.projects.map(p => `<div style="margin:14px 0 4px"><b>${esc(p.name)}</b> <span style="color:#6f7d82">(${formatHours(p.minutes)} ساعت)</span></div><ul style="margin:0;padding:0 20px 0 0">${p.items.map(i => `<li>${esc(i)}</li>`).join("")}${p.moreItems ? `<li style="color:#6f7d82">و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل پیوست)</li>` : ""}</ul>`).join("")}` : "";
+  const acts = r.activities.included.length ? `<h3 style="margin:22px 0 6px;font-size:15px">گزارش فعالیت‌ها</h3>${r.activities.included.map(a => { const ex = noteExcerpt(a.content); return `<div style="margin:10px 0;padding:10px 14px;background:#f3f5f6;border-radius:10px"><b>${esc(a.title)}</b> <span style="color:#6f7d82;font-size:12px">${esc(formatDate(a.date, true))}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(ex.text)}</div>${ex.truncated ? '<div style="color:#6f7d82;font-size:12.5px;margin-top:4px">ادامه‌ی گزارش در فایل PDF پیوست است.</div>' : ""}</div>`; }).join("")}` : "";
+  const done = r.completedTasks.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای انجام‌شده</h3><ul style="margin:0;padding:0 20px 0 0">${r.completedTasks.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
   const waiting = r.clientTasksOpen.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای منتظر شما</h3><ul style="margin:0;padding:0 20px 0 0">${r.clientTasksOpen.map(t => `<li>${esc(t.title)}${t.dueDate ? ` <span style="color:#6f7d82">(${esc(relativeLabel(t.dueDate))})</span>` : ""}</li>`).join("")}</ul>` : "";
   const next = r.teamTasksNext.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای پیش‌رو از سمت ما</h3><ul style="margin:0;padding:0 20px 0 0">${r.teamTasksNext.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
-  return layout(`گزارش هفتگی — ${r.company.name}`, `
-<p style="margin:0 0 4px;color:#6f7d82">${esc(range(r))}</p>
+  const empty = !hasHours(r) && !r.activities.included.length && !r.completedTasks.length ? `<p>${esc(summary)}</p>` : "";
+  return layout(`${r.period.title} — ${r.company.name}`, `
+<p style="margin:0 0 4px;color:#6f7d82">${esc(r.period.label)}</p>
 ${note ? `<p style="white-space:pre-wrap;background:#f3f5f6;border-radius:10px;padding:10px 14px;margin:12px 0">${esc(note)}</p>` : ""}
-<p style="font-size:16px;margin:12px 0 6px">مجموع ساعت این هفته: <b>${formatHours(r.totalMinutes)}</b></p>
-${people}${cap}
-${r.totalMinutes ? projects : `<p>${esc(summary)}</p>`}
-${waiting}${next}
-${button(link, "مشاهده و تایید گزارش")}
-<p style="font-size:12.5px;color:#6f7d82;margin:0">جزئیات کامل ورودی‌ها در فایل PDF پیوست است. برای دیدن گزارش آنلاین و تایید یا کامنت گذاشتن، با ایمیل خود وارد شوید.</p>`);
+${hours}${acts}${done}${waiting}${next}${empty}
+${button(link, "مشاهده گزارش آنلاین")}
+<p style="font-size:12.5px;color:#6f7d82;margin:0">جزئیات کامل در فایل PDF پیوست است. برای دیدن گزارش آنلاین، تایید ساعت‌ها یا کامنت گذاشتن، با ایمیل خود وارد شوید.</p>`);
 }
+export const weeklyHtml = reportHtml;
 
-export async function sendWeeklyReport(opts: { companyId: number; weekStart?: string; note?: string; to?: string; cc?: string[]; copyToOwner?: boolean; force?: boolean; onlyToOwner?: boolean }) {
+export type SendOptions = ReportOptions & { companyId: number; note?: string; to?: string; cc?: string[]; copyToOwner?: boolean; force?: boolean; onlyToOwner?: boolean };
+
+export async function sendReport(opts: SendOptions) {
   if (!mailConfigured()) throw new CrmError("ارسال ایمیل پیکربندی نشده است.");
-  const report = await buildWeeklyReport(opts.companyId, opts.weekStart);
+  const report = await buildReport(opts.companyId, opts);
   // Review copy: goes ONLY to the owner, never to a client, and is not recorded as "sent to the client".
   const review = !!opts.onlyToOwner;
   if (review && !ownerEmail()) throw new CrmError("ایمیل صاحب‌حساب (OWNER_EMAIL) تنظیم نشده است.");
@@ -49,21 +63,21 @@ export async function sendWeeklyReport(opts: { companyId: number; weekStart?: st
   const to = review ? ownerEmail() : (opts.to ? opts.to.toLowerCase() : (users.find(u => u.isPrimary) ?? users[0])?.email);
   if (!to || (!review && !allowed.includes(to))) throw new CrmError("گیرنده‌ی اصلی نامعتبر است یا برای این شرکت کاربر کلاینتی ثبت نشده است.");
   const cc = review ? [] : [...new Set((opts.cc ?? []).map(e => e.toLowerCase()))].filter(e => allowed.includes(e) && e !== to);
-  const recipients = [to, ...cc];
-  if (!review && report.alreadySentAt && !opts.force) throw new CrmError("گزارش این هفته قبلاً ارسال شده است. برای ارسال دوباره، تایید کنید.");
+  if (!review && report.alreadySentAt && !opts.force) throw new CrmError("گزارش این بازه قبلاً ارسال شده است. برای ارسال دوباره، تایید کنید.");
 
   const note = [review ? "نسخه‌ی بررسی برای شماست؛ برای کارفرما ارسال نشده است." : "", (opts.note ?? "").trim()].filter(Boolean).join("\n");
-  const summary = weeklySummaryText(report);
+  const summary = reportSummaryText(report);
   let attachments: Attachment[] = [];
   let pdf = true;
-  try { attachments = [{ filename: `گزارش-هفتگی-${report.company.name}-${report.week.start}.pdf`, content: await renderReportPdf(report), contentType: "application/pdf" }]; }
-  catch (error) { pdf = false; console.error("weekly PDF failed, sending without it", error); }
+  try { attachments = [{ filename: `${report.period.title}-${report.company.name}-${report.period.start}.pdf`, content: await renderReportPdf(report), contentType: "application/pdf" }]; }
+  catch (error) { pdf = false; console.error("report PDF failed, sending without it", error); }
 
   await sendMail({
     to, cc: cc.length ? cc : undefined, bcc: !review && opts.copyToOwner !== false && ownerEmail() ? ownerEmail() : undefined,
-    subject: `${review ? "[نسخه‌ی بررسی] " : ""}گزارش هفتگی ${report.company.name} — ${range(report)}`,
-    html: weeklyHtml(report, note, summary), attachments,
+    subject: `${review ? "[نسخه‌ی بررسی] " : ""}${report.period.title} ${report.company.name} — ${report.period.label}`,
+    html: reportHtml(report, note, summary), attachments,
   });
   if (!review) await recordReportEmail(opts.companyId, report.week, [to, ...cc.map(e => `cc: ${e}`)], report.totalMinutes, note);
-  return { to, cc, recipients, reviewOnly: review, pdf, week: report.week, totalMinutes: report.totalMinutes };
+  return { to, cc, recipients: [to, ...cc], reviewOnly: review, pdf, period: { kind: report.period.kind, label: report.period.label, start: report.period.start, end: report.period.end }, totalMinutes: report.totalMinutes, activitiesIncluded: report.activities.included.length };
 }
+export const sendWeeklyReport = sendReport;

@@ -256,7 +256,7 @@ async function followupValues(input: Input, partial: boolean) {
   if (!partial || has(input, "ownerSide")) v.ownerSide = oneOf(OWNER_SIDES, input.ownerSide, "team");
   if (!partial || has(input, "assignee")) v.assignee = text(input.assignee);
   if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
-  if (has(input, "isDone")) { v.isDone = Boolean(input.isDone); v.doneByClientUserId = null; }
+  if (has(input, "isDone")) { v.isDone = Boolean(input.isDone); v.doneByClientUserId = null; v.completedAt = v.isDone ? new Date() : null; }
   return v;
 }
 export async function createFollowup(input: Input) {
@@ -266,7 +266,7 @@ export async function updateFollowup(id: number, input: Input) {
   return one(db.update(followups).set(await followupValues(input, true)).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
 }
 export async function setFollowupDone(id: number, isDone: boolean) {
-  return one(db.update(followups).set({ isDone }).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
+  return one(db.update(followups).set({ isDone, completedAt: isDone ? new Date() : null }).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
 }
 
 export const MAX_FILE_DATA_URL = 7_000_000; // ~5MB file as base64

@@ -22,6 +22,8 @@ export const formatToday = () => weekday.format(new Date());
 
 /** Today's date in Tehran as "YYYY-MM-DD". */
 export const todayISO = () => isoInTehran.format(new Date());
+/** Any Date → its calendar day in Tehran as "YYYY-MM-DD". */
+export const dateToISO = (d: Date) => isoInTehran.format(d);
 
 /** Today (Tehran) plus n days, as "YYYY-MM-DD". */
 export function addDaysISO(days: number) {
@@ -123,3 +125,43 @@ export function formatHours(minutes: number) {
 
 /** 90 → 1.5 (for charts and API consumers). */
 export const toHours = (minutes: number) => Math.round((minutes / 60) * 100) / 100;
+
+/* ---------- Report periods: week, Jalali month, Jalali season, whole engagement, custom ---------- */
+
+export type PeriodKind = "week" | "month" | "quarter" | "all" | "custom";
+export type Period = { kind: PeriodKind; label: string; title: string; start: string; end: string };
+
+export const SEASONS = ["بهار", "تابستان", "پاییز", "زمستان"];
+export const PERIOD_TITLES: Record<PeriodKind, string> = { week: "گزارش هفتگی", month: "گزارش ماهانه", quarter: "گزارش فصلی", all: "گزارش جامع", custom: "گزارش" };
+
+const addDays = (iso: string, days: number) => { const d = toDate(iso); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+/** First Gregorian day of a Jalali month ("1405-08" → "2026-10-24"). */
+const monthStart = (y: number, m: number) => normalizeDate(`${y}-${String(m).padStart(2, "0")}-01`) as string;
+const nextMonth = (y: number, m: number): [number, number] => (m === 12 ? [y + 1, 1] : [y, m + 1]);
+
+/** Period containing `anchor` (default today). For "all", pass the earliest date as `from`; for "custom", `from` and `to`. */
+export function periodRange(kind: PeriodKind, opts: { anchor?: string; from?: string; to?: string } = {}): Period {
+  const anchor = opts.anchor || todayISO();
+  const [y, m] = jalaliMonth(anchor).split("-").map(Number);
+  const title = PERIOD_TITLES[kind];
+  if (kind === "week") { const w = weekRange(anchor); return { kind, title, start: w.start, end: w.end, label: `${formatDate(w.start)} تا ${formatDate(w.end, true)}` }; }
+  if (kind === "month") { const [ny, nm] = nextMonth(y, m); return { kind, title, start: monthStart(y, m), end: addDays(monthStart(ny, nm), -1), label: monthLabel(`${y}-${String(m).padStart(2, "0")}`) }; }
+  if (kind === "quarter") {
+    const q = Math.floor((m - 1) / 3), first = q * 3 + 1, [ny, nm] = nextMonth(y, first + 2);
+    return { kind, title, start: monthStart(y, first), end: addDays(monthStart(ny, nm), -1), label: `${SEASONS[q]} ${y.toLocaleString("fa-IR", { useGrouping: false })}` };
+  }
+  const start = opts.from || anchor, end = opts.to || todayISO();
+  if (kind === "all") return { kind, title, start, end, label: `از ${formatDate(start, true)} تا ${formatDate(end, true)}` };
+  return { kind, title, start, end, label: `${formatDate(start, true)} تا ${formatDate(end, true)}` };
+}
+
+/** Moves a period one step back or forward (week / month / season). */
+export function shiftPeriod(p: Period, direction: 1 | -1): Period {
+  if (p.kind === "week") return periodRange("week", { anchor: addDays(p.start, 7 * direction) });
+  const [y, m] = jalaliMonth(p.start).split("-").map(Number);
+  const step = p.kind === "quarter" ? 3 : 1;
+  let ny = y, nm = m + step * direction;
+  while (nm > 12) { nm -= 12; ny++; }
+  while (nm < 1) { nm += 12; ny--; }
+  return periodRange(p.kind, { anchor: monthStart(ny, nm) });
+}

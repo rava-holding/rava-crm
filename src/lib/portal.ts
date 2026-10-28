@@ -1,9 +1,9 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
-import { clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
+import { activities, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
-import { MINUTES_STEP, currentMonth, jalaliMonth, monthLabel, parseDuration, todayISO, weekRange } from "@/lib/dates";
+import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
 
@@ -181,7 +181,7 @@ async function sharedTasks(companyId: number) {
     .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true)))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   // Only the fields a client may see.
-  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null }));
+  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
 }
 
 /** Everything a client may see for a company. Never returns notes, contacts, amounts or non-shared tasks. */
@@ -238,40 +238,65 @@ export async function clientToggleTask(email: string, taskId: number, isDone: bo
   if (!row || !row.companyId) throw new CrmError("کار پیدا نشد.");
   const user = await clientUser(email, row.companyId);
   if (row.task.ownerSide !== "client" || !row.task.sharedWithClient) throw new CrmError("این کار برعهده‌ی شما نیست.");
-  await db.update(followups).set({ isDone, doneByClientUserId: isDone ? user.id : null }).where(eq(followups.id, taskId));
+  await db.update(followups).set({ isDone, doneByClientUserId: isDone ? user.id : null, completedAt: isDone ? new Date() : null }).where(eq(followups.id, taskId));
   return { id: taskId, title: row.task.title, isDone, by: user.name || user.email, companyId: row.companyId };
 }
 
-/* ---------- weekly report ---------- */
+/* ---------- reports: week / month / season / whole engagement / custom range ---------- */
 
-export async function buildWeeklyReport(companyId: number, weekStart?: string) {
+/** `until` is the end of a custom period (not the email recipient). */
+export type ReportOptions = { kind?: PeriodKind; anchor?: string; from?: string; until?: string; activityIds?: number[] };
+
+export async function buildReport(companyId: number, opts: ReportOptions = {}) {
   const company = await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
-  const week = weekRange(weekStart || todayISO());
-  const entries = await listTimeEntries({ companyId, from: week.start, to: week.end });
-  const totalMinutes = entries.reduce((a, e) => a + e.minutes, 0);
+  const kind = opts.kind ?? "week";
 
+  const allActivities = await db.select({ a: activities, projectName: projects.name }).from(activities)
+    .innerJoin(projects, eq(activities.projectId, projects.id)).where(eq(projects.companyId, companyId)).orderBy(asc(activities.createdAt));
+  const allEntries = await listTimeEntries({ companyId });
+  let period: Period;
+  if (kind === "all" || (kind === "custom" && !opts.from)) {
+    const projectRows = await db.select({ createdAt: projects.createdAt }).from(projects).where(eq(projects.companyId, companyId));
+    const firsts = [...projectRows.map(p => dateToISO(p.createdAt)), ...allActivities.map(x => dateToISO(x.a.createdAt)), ...allEntries.map(e => e.workDate)].sort();
+    period = periodRange(kind, { from: opts.from || firsts[0] || todayISO(), to: opts.until });
+  } else period = periodRange(kind, { anchor: opts.anchor, from: opts.from, to: opts.until });
+
+  const entries = allEntries.filter(e => e.workDate >= period.start && e.workDate <= period.end);
+  const totalMinutes = entries.reduce((a, e) => a + e.minutes, 0);
   const projectsWork = group(entries, e => e.projectName).map(p => {
-    const mine = entries.filter(e => e.projectName === p.name);
     const seen = new Set<string>();
-    const items = mine.map(e => e.description.trim()).filter(d => d && !seen.has(d) && seen.add(d));
+    const items = entries.filter(e => e.projectName === p.name).map(e => e.description.trim()).filter(d => d && !seen.has(d) && seen.add(d));
     return { name: p.name, minutes: p.minutes, items: items.slice(0, 8), moreItems: Math.max(0, items.length - 8) };
   });
+  const byMonth = group(entries, e => jalaliMonth(e.workDate)).sort((a, b) => a.name.localeCompare(b.name)).map(m => ({ month: m.name, label: monthLabel(m.name), minutes: m.minutes }));
 
-  const summary = await getTimeSummary(companyId, jalaliMonth(week.end));
+  const inPeriod = allActivities.filter(x => { const d = dateToISO(x.a.createdAt); return d >= period.start && d <= period.end; });
+  const wanted = new Set(opts.activityIds ?? []);
+  const available = inPeriod.map(x => ({ id: x.a.id, projectName: x.projectName, kind: x.a.kind, title: x.a.title, date: dateToISO(x.a.createdAt), length: x.a.content.length }));
+  const included = inPeriod.filter(x => wanted.has(x.a.id)).map(x => ({ id: x.a.id, projectName: x.projectName, kind: x.a.kind, title: x.a.title, content: x.a.content, date: dateToISO(x.a.createdAt) }));
+
+  const summary = await getTimeSummary(companyId, jalaliMonth(period.end));
   const tasks = await sharedTasks(companyId);
-  const nextWeekEnd = weekRange(new Date(new Date(week.end + "T12:00:00").getTime() + 4 * 86_400_000).toISOString().slice(0, 10)).end;
-  const [lastSent] = await db.select().from(reportEmails).where(and(eq(reportEmails.companyId, companyId), eq(reportEmails.weekStart, week.start))).orderBy(desc(reportEmails.sentAt)).limit(1);
+  const horizon = kind === "week" ? weekRange(new Date(new Date(period.end + "T12:00:00").getTime() + 4 * 86_400_000).toISOString().slice(0, 10)).end : "9999";
+  const completedTasks = tasks.filter(t => t.isDone && (t.completedAt ? (dateToISO(t.completedAt) >= period.start && dateToISO(t.completedAt) <= period.end) : kind === "all"));
+  const approvals = await Promise.all(byMonth.map(async m => ({ month: m.month, label: m.label, minutes: m.minutes, approval: await approvalFor(companyId, m.month, m.minutes) })));
+  const [lastSent] = await db.select().from(reportEmails).where(and(eq(reportEmails.companyId, companyId), eq(reportEmails.weekStart, period.start), eq(reportEmails.weekEnd, period.end))).orderBy(desc(reportEmails.sentAt)).limit(1);
+
   return {
     company: { id: company.id, name: company.name },
-    week, entries, totalMinutes,
-    byPerson: group(entries, e => e.person), projects: projectsWork,
-    month: { key: summary.month, label: summary.monthLabel, minutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, summary.month, summary.monthMinutes) },
+    period, week: { start: period.start, end: period.end },
+    entries, totalMinutes, byPerson: group(entries, e => e.person), projects: projectsWork, byMonth, approvals,
+    activities: { available, included },
+    completedTasks,
     clientTasksOpen: tasks.filter(t => t.ownerSide === "client" && !t.isDone),
-    teamTasksNext: tasks.filter(t => t.ownerSide === "team" && !t.isDone && (!t.dueDate || t.dueDate <= nextWeekEnd)),
+    teamTasksNext: tasks.filter(t => t.ownerSide === "team" && !t.isDone && (!t.dueDate || t.dueDate <= horizon)),
+    month: { key: summary.month, label: summary.monthLabel, minutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, summary.month, summary.monthMinutes) },
     alreadySentAt: lastSent?.sentAt ?? null,
   };
 }
-export type WeeklyReport = Awaited<ReturnType<typeof buildWeeklyReport>>;
+export type Report = Awaited<ReturnType<typeof buildReport>>;
+export type WeeklyReport = Report;
+export const buildWeeklyReport = (companyId: number, weekStart?: string) => buildReport(companyId, { kind: "week", anchor: weekStart });
 
 export async function recordReportEmail(companyId: number, week: { start: string; end: string }, recipients: string[], totalMinutes: number, note: string) {
   await db.insert(reportEmails).values({ companyId, weekStart: week.start, weekEnd: week.end, recipients: recipients.join(", "), totalMinutes, note });

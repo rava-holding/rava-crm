@@ -58,7 +58,7 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Start with crm_overview for "what's on my plate" questions. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
-- Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; weekly report: preview_weekly_report first, then send_weekly_report only after the user confirms (it emails the client).
+- Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it.
 - Clients sign in with their email (invite_client_user). Approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - There are no delete tools; tell the user to delete from the web app if needed.`;
@@ -257,18 +257,50 @@ export const mcpHandler = createMcpHandler(server => {
     inputSchema: z.object({ companyId: id, body: z.string().min(1), month: monthArg.optional(), entryId: id.optional(), taskId: id.optional() }), annotations: outward,
   }, ({ companyId, body, month, entryId, taskId }) => run(() => portal.addOwnerComment(companyId, { body, month: month || currentMonth(), entryId, taskId })));
 
+  const periodArgs = {
+    period: z.enum(["week", "month", "quarter", "all", "custom"]).optional().describe("week (default; Iranian week Saturday–Friday), month (Jalali month), quarter (Jalali season), all (the whole engagement: the comprehensive report), custom (needs from and until)"),
+    anchor: dateArg.optional().describe("Any date inside the week/month/season you want; defaults to today"),
+    from: dateArg.optional().describe("Start of a custom range"), until: dateArg.optional().describe("End of a custom range"),
+    activityIds: z.array(id).optional().describe("Ids of project notes/meetings to include in full in the report (see availableActivities in the preview). Notes are internal: nothing from them is included unless you list the id here, and only after the user chose them."),
+  };
+  type PeriodInput = { period?: "week" | "month" | "quarter" | "all" | "custom"; anchor?: string; from?: string; until?: string; activityIds?: number[] };
+  const reportOpts = (a: PeriodInput) => ({ kind: a.period ?? "week", anchor: a.anchor || undefined, from: a.from || undefined, until: a.until || undefined, activityIds: a.activityIds });
+  const previewReport = (companyId: number, a: PeriodInput) => run(async () => {
+    const r = await portal.buildReport(companyId, reportOpts(a));
+    return { company: r.company, period: r.period, totalHours: toHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), byMonth: r.byMonth.map(m => ({ month: m.month, label: m.label, hours: toHours(m.minutes) })), summary: weekly.reportSummaryText(r), availableActivities: r.activities.available, includedActivityIds: r.activities.included.map(x => x.id), completedTasks: r.completedTasks, clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt };
+  });
+  const sendArgs = {
+    note: z.string().optional().describe("Personal note shown at the top of the email"), copyToOwner: z.boolean().optional(),
+    force: z.boolean().optional().describe("Resend even if already sent for this period"),
+    to: z.string().email().optional().describe("Main recipient (To:). Defaults to the company's primary client user."),
+    cc: z.array(z.string().email()).optional().describe("Other client users to CC. Default: nobody is CC'd."),
+    onlyToOwner: z.boolean().optional().describe("Review copy: send ONLY to the owner's own email, never to any client, and do not record it as sent. Use this when the user wants to check the report first."),
+  };
+  type SendInput = PeriodInput & { note?: string; copyToOwner?: boolean; force?: boolean; to?: string; cc?: string[]; onlyToOwner?: boolean };
+  const sendReport = (companyId: number, a: SendInput) => run(() => weekly.sendReport({ companyId, ...reportOpts(a), note: a.note, to: a.to, cc: a.cc, copyToOwner: a.copyToOwner, force: a.force, onlyToOwner: a.onlyToOwner }));
+
+  server.registerTool("preview_report", {
+    title: "Preview a report", description: "Build a client report for a company WITHOUT sending anything. period: week (default), month, quarter (season), all (comprehensive: the whole engagement) or custom (from/until). Returns hours (per person / month / project), completed tasks the client may see, open client tasks, the auto-generated summary and availableActivities (project notes and meetings in that period, by id). Activities are internal notes: they are only included in the report if you pass their ids as activityIds.",
+    inputSchema: z.object({ companyId: id, ...periodArgs }), annotations: readOnly,
+  }, ({ companyId, ...a }) => previewReport(companyId, a));
+
+  server.registerTool("send_report", {
+    title: "Send a report to the client", description: "EMAILS a report for any period (week, month, quarter, all = comprehensive, custom) to the company's client users: a summary in the email, a link to the portal and a PDF with all details. This sends a real email to the client: always run preview_report first, show the user the summary, the chosen activities and the recipients, and send only after they confirm. If the user wants to check it first, set onlyToOwner=true (goes only to the owner, never to a client). Fails if the same period was already sent unless force is true.",
+    inputSchema: z.object({ companyId: id, ...periodArgs, ...sendArgs }), annotations: outward,
+  }, ({ companyId, ...a }) => sendReport(companyId, a));
+
   server.registerTool("preview_weekly_report", {
-    title: "Preview weekly report", description: "Build the weekly report for a company without sending anything: hours this week, per person and project, the auto-generated summary, open client tasks, and whether it was already sent. weekStart is any date in the week (Iranian week, Saturday to Friday); defaults to the current week.",
-    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional() }), annotations: readOnly,
-  }, ({ companyId, weekStart }) => run(async () => { const r = await portal.buildWeeklyReport(companyId, weekStart || undefined); return { company: r.company, week: r.week, totalHours: toHours(r.totalMinutes), totalFormatted: formatHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), summary: weekly.weeklySummaryText(r), clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt }; }));
+    title: "Preview weekly report", description: "Same as preview_report with period=week. weekStart is any date in the week (Iranian week, Saturday to Friday); defaults to the current week.",
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds }), annotations: readOnly,
+  }, ({ companyId, weekStart, activityIds }) => previewReport(companyId, { period: "week", anchor: weekStart, activityIds }));
 
   server.registerTool("send_weekly_report", {
-    title: "Send weekly report to the client", description: "EMAILS the weekly report (summary, link to the portal and a PDF with all details) to the company's client users. This sends a real email to the client: always run preview_weekly_report first, show the user the summary and recipients, and send only after they confirm. Fails if it was already sent for that week unless force is true. If the user only wants to review it, set onlyToOwner=true: then it goes only to the owner and never to a client.",
-    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), note: z.string().optional().describe("Personal note shown at the top of the email"), copyToOwner: z.boolean().optional(), force: z.boolean().optional().describe("Resend even if already sent for this week"), to: z.string().email().optional().describe("Main recipient (To:). Defaults to the company's primary client user."), cc: z.array(z.string().email()).optional().describe("Other client users to CC. Default: nobody is CC'd."), onlyToOwner: z.boolean().optional().describe("Review copy: send ONLY to the owner's own email, never to any client, and do not record it as sent. Use this when the user wants to check the report first.") }), annotations: outward,
-  }, ({ companyId, weekStart, note, to, cc, copyToOwner, force, onlyToOwner }) => run(() => weekly.sendWeeklyReport({ companyId, weekStart: weekStart || undefined, note, to, cc, copyToOwner, force, onlyToOwner })));
+    title: "Send weekly report to the client", description: "Same as send_report with period=week: EMAILS the weekly report to the company's client users. Real email to the client: preview first, get the user's confirmation, or use onlyToOwner=true for a review copy.",
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds, ...sendArgs }), annotations: outward,
+  }, ({ companyId, weekStart, ...a }) => sendReport(companyId, { ...a, period: "week", anchor: weekStart }));
 
   server.registerTool("set_primary_client_user", {
     title: "Set the main report recipient", description: "Choose which client user is the main recipient (To:) of the weekly report email for a company. The other client users are CC'd only when you ask for it in send_weekly_report.",
     inputSchema: z.object({ companyId: id, userId: id }), annotations: write,
   }, ({ companyId, userId }) => run(() => portal.setPrimaryClientUser(companyId, userId)));
-}, { serverInfo: { name: "peygir-crm", version: "1.3.0" }, instructions });
+}, { serverInfo: { name: "peygir-crm", version: "1.4.0" }, instructions });

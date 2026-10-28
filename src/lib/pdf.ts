@@ -2,7 +2,8 @@ import { existsSync } from "node:fs";
 import puppeteer from "puppeteer-core";
 import { esc } from "@/lib/email";
 import { VAZIRMATN_WOFF2_BASE64 } from "@/lib/font-data";
-import { formatDate, formatHours } from "@/lib/dates";
+import { formatDate, formatHours, relativeLabel } from "@/lib/dates";
+import { noteToHtml } from "@/lib/markdown";
 import { BRAND } from "@/lib/brand";
 import type { WeeklyReport } from "@/lib/portal";
 
@@ -16,12 +17,18 @@ export function reportPdfHtml(r: WeeklyReport) {
   const rows = [...r.entries].sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id - b.id);
   const people = r.byPerson.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${formatHours(p.minutes)}</td></tr>`).join("");
   const projects = r.projects.map(p => `<tr><td>${esc(p.name)}</td><td class="n">${formatHours(p.minutes)}</td></tr>`).join("");
-  const cap = r.month.capMinutes ? `<div class="chip ${r.month.overCap ? "bad" : ""}">ساعت ${esc(r.month.label)} تا امروز: ${formatHours(r.month.minutes)} از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? " — نیازمند تایید" : ""}</div>` : "";
+  const cap = r.month.capMinutes ? `<div class="chip ${r.month.overCap ? "bad" : ""}">ساعت ${esc(r.month.label)}: ${formatHours(r.month.minutes)} از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? " — نیازمند تایید" : ""}</div>` : "";
+  const hours = r.totalMinutes > 0;
+  const months = r.byMonth.length > 1 ? `<h2>به تفکیک ماه</h2><table><thead><tr><th>ماه</th><th>ساعت</th><th>وضعیت تایید</th></tr></thead><tbody>${r.approvals.map(m => `<tr><td>${esc(m.label)}</td><td class="n">${formatHours(m.minutes)}</td><td>${m.approval ? (m.approval.changedSince ? "پس از تایید تغییر کرده" : `تایید شده توسط ${esc(m.approval.by)}`) : "تایید نشده"}</td></tr>`).join("")}</tbody></table>` : "";
+  const acts = r.activities.included.length ? `<h2>گزارش فعالیت‌ها</h2>${r.activities.included.map(a => `<div class="act"><div class="act-h"><b>${esc(a.title)}</b><span>${esc(a.projectName)} · ${formatDate(a.date, true)}</span></div>${noteToHtml(a.content)}</div>`).join("")}` : "";
+  const done = r.completedTasks.length ? `<h2>کارهای انجام‌شده</h2><ul class="plain">${r.completedTasks.map(t => `<li>${esc(t.title)}${t.assignee ? ` <span class="muted">— ${esc(t.assignee)}</span>` : ""}</li>`).join("")}</ul>` : "";
+  const waiting = r.clientTasksOpen.length ? `<h2>کارهای منتظر کارفرما</h2><ul class="plain">${r.clientTasksOpen.map(t => `<li>${esc(t.title)}${t.dueDate ? ` <span class="muted">— ${esc(relativeLabel(t.dueDate))}</span>` : ""}</li>`).join("")}</ul>` : "";
+  const next = r.teamTasksNext.length ? `<h2>کارهای پیش‌رو از سمت ما</h2><ul class="plain">${r.teamTasksNext.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
   return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><style>
 @font-face { font-family: V; src: url(data:font/woff2;base64,${VAZIRMATN_WOFF2_BASE64}) format("woff2"); font-weight: 100 900; }
 @page { size: A4; margin: 16mm 14mm; }
 * { box-sizing: border-box; } body { font-family: V, Tahoma, sans-serif; color: #1c2629; font-size: 11.5px; line-height: 1.9; margin: 0; }
-h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 14px; margin: 20px 0 8px; } .sub { color: #66747a; margin: 0 0 14px; }
+h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 14px; margin: 20px 0 8px; break-after: avoid; } .sub { color: #66747a; margin: 0 0 14px; } .muted { color: #8b979b; }
 .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f766e; padding-bottom: 10px; margin-bottom: 14px; }
 .brand { color: #0f766e; font-weight: 700; } .total { font-size: 22px; font-weight: 800; color: #0f766e; }
 .chip { display: inline-block; background: #e3f3f0; color: #0b5f58; border-radius: 8px; padding: 3px 12px; margin: 0 0 8px; } .chip.bad { background: #fdeceb; color: #a1302b; }
@@ -29,14 +36,17 @@ h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 14px; margin: 20px 0 8p
 table { width: 100%; border-collapse: collapse; } th { text-align: right; color: #66747a; font-weight: 600; font-size: 10.5px; padding: 6px 8px; border-bottom: 1px solid #cfd8d8; }
 td { padding: 6px 8px; border-bottom: 1px solid #e8eded; vertical-align: top; } td.n { white-space: nowrap; font-weight: 700; text-align: left; }
 tr { break-inside: avoid; } .foot { margin-top: 22px; color: #8b979b; font-size: 10px; }
+.act { border: 1px solid #e3e8e8; border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; } .act-h { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid #eef1f1; padding-bottom: 5px; margin-bottom: 6px; } .act-h span { color: #8b979b; font-size: 10.5px; }
+.act h4 { font-size: 12.5px; margin: 10px 0 2px; color: #0b5f58; } .act p { margin: 3px 0; } .act ul { margin: 3px 0; padding: 0 18px 0 0; } .act li { margin: 1px 0; } .act code { background: #f1f4f4; border-radius: 4px; padding: 0 4px; font-size: 10.5px; }
+ul.plain { margin: 0; padding: 0 18px 0 0; }
 </style></head><body>
-<div class="top"><div><div class="brand">${esc(BRAND.name)}</div><h1>گزارش هفتگی ${esc(r.company.name)}</h1><p class="sub" style="margin:0">${formatDate(r.week.start)} تا ${formatDate(r.week.end, true)}</p></div><div style="text-align:left"><div class="sub" style="margin:0">مجموع ساعت هفته</div><div class="total">${formatHours(r.totalMinutes)}</div></div></div>
-${cap}
-<div class="grid"><div><h2>به تفکیک نفر</h2><table>${people || "<tr><td>—</td></tr>"}</table></div><div><h2>به تفکیک پروژه</h2><table>${projects || "<tr><td>—</td></tr>"}</table></div></div>
-<h2>جزئیات ورودی‌ها</h2>
-<table><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th></tr></thead><tbody>
-${rows.map(e => `<tr><td>${formatDate(e.workDate)}</td><td>${esc(e.person)}</td><td>${esc(e.projectName)}</td><td class="n">${formatHours(e.minutes)}</td><td>${esc(e.description || "—")}</td></tr>`).join("") || '<tr><td colspan="5">در این هفته ساعتی ثبت نشده است.</td></tr>'}
-</tbody></table>
+<div class="top"><div><div class="brand">${esc(BRAND.name)}</div><h1>${esc(r.period.title)} ${esc(r.company.name)}</h1><p class="sub" style="margin:0">${esc(r.period.label)}</p></div>${hours ? `<div style="text-align:left"><div class="sub" style="margin:0">مجموع ساعت</div><div class="total">${formatHours(r.totalMinutes)}</div></div>` : ""}</div>
+${hours ? `${cap}<div class="grid"><div><h2>به تفکیک نفر</h2><table>${people}</table></div><div><h2>به تفکیک پروژه</h2><table>${projects}</table></div></div>${months}` : ""}
+${acts}${done}${waiting}${next}
+${rows.length ? `<h2>جزئیات ورودی‌های ساعت</h2><table><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th></tr></thead><tbody>
+${rows.map(e => `<tr><td>${formatDate(e.workDate)}</td><td>${esc(e.person)}</td><td>${esc(e.projectName)}</td><td class="n">${formatHours(e.minutes)}</td><td>${esc(e.description || "—")}</td></tr>`).join("")}
+</tbody></table>` : ""}
+${!hours && !acts && !done ? '<p class="sub">در این بازه ساعت یا فعالیتی برای گزارش ثبت نشده است.</p>' : ""}
 <div class="foot">تولیدشده توسط ${esc(BRAND.name)}</div></body></html>`;
 }
 
