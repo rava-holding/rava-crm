@@ -41,8 +41,11 @@ export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;")
 
 /** Minimal RTL email shell with inline styles (email clients ignore most CSS). */
 export function layout(title: string, body: string) {
-  return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
-<body style="margin:0;background:#f3f5f6;padding:24px 12px;font-family:Tahoma,'Vazirmatn',Arial,sans-serif;color:#1c2629;direction:rtl;text-align:right">
+  return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
+<style>@font-face{font-family:"Vazirmatn";font-weight:100 900;src:url(${appUrl()}/api/font) format("woff2")}
+body,td,div,p,li,h1,h3,a,b{font-family:"Vazirmatn",Tahoma,Arial,sans-serif}</style></head>
+<body style="margin:0;background:#f3f5f6;padding:24px 12px;font-family:'Vazirmatn',Tahoma,Arial,sans-serif;color:#1c2629;direction:rtl;text-align:right">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto"><tr><td>
 <div style="font-size:15px;font-weight:700;color:#0f766e;padding:0 4px 12px">${esc(BRAND.name)}</div>
 <div style="background:#ffffff;border:1px solid #e3e8e8;border-radius:14px;padding:24px 22px;line-height:2;font-size:14px">

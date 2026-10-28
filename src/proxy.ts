@@ -7,7 +7,7 @@ const OAUTH_PROBE = /^\/(\.well-known\/(oauth-[a-z-]+|openid-configuration)|regi
 const CLIENT_PUBLIC = /^\/(client\/login|api\/client\/(login|verify))(\/|$)/;
 
 // Reachable without a session: login, MCP (has its own token) and health.
-const PUBLIC = /^\/(login|api\/auth\/login|api\/mcp|api\/health)(\/|$)/;
+const PUBLIC = /^\/(login|api\/auth\/login|api\/mcp|api\/health|api\/font)(\/|$)/;
 
 export async function proxy(request: NextRequest) {
   // Visitor reached Cloudflare over plain http: force https so the Secure session cookie works
