@@ -250,6 +250,9 @@ export type ReportOptions = { kind?: PeriodKind; anchor?: string; from?: string;
 export async function buildReport(companyId: number, opts: ReportOptions = {}) {
   const company = await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
   const kind = opts.kind ?? "week";
+  // Dates may arrive as Jalali ("1405-08-03") or Gregorian; everything below works with Gregorian "YYYY-MM-DD".
+  opts = { ...opts, anchor: date(opts.anchor) || undefined, from: date(opts.from) || undefined, until: date(opts.until) || undefined };
+  if (kind === "custom" && opts.from && opts.until && opts.from > opts.until) throw new CrmError("تاریخ شروع باید قبل از تاریخ پایان باشد.");
 
   const allActivities = await db.select({ a: activities, projectName: projects.name }).from(activities)
     .innerJoin(projects, eq(activities.projectId, projects.id)).where(eq(projects.companyId, companyId)).orderBy(asc(activities.createdAt));
