@@ -615,3 +615,28 @@ a { text-decoration: none; color: inherit; }
 .modal-form .weekly-check input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; accent-color: var(--primary-solid); box-shadow: none; }
 .modal-form .weekly-check { align-items: center; line-height: 1.7; }
 .modal-form .weekly-check small { color: var(--faint); }
+
+/* ---------- Custom dropdown (never the native <select>) ---------- */
+.sel { position: relative; width: 100%; min-width: 0; }
+.sel-trigger { width: 100%; min-height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 10px; text-align: right; border: 1px solid var(--border); background: var(--surface); color: var(--text); border-radius: 9px; padding: 9px 12px; font-size: 13.5px; transition: .15s; }
+.sel-trigger > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sel-trigger svg { flex: none; color: var(--muted); transition: transform .15s; }
+.sel-trigger.placeholder > span { color: var(--faint); }
+.sel-trigger:hover:not(:disabled) { border-color: var(--primary-soft-2); }
+.sel-trigger:focus-visible, .sel-trigger.open { outline: none; border-color: var(--primary); box-shadow: var(--focus-ring); }
+.sel-trigger.open svg { transform: rotate(180deg); }
+.sel-proxy { position: absolute; inset: auto 0 0 0; height: 1px; opacity: 0; pointer-events: none; }
+.sel-pop { z-index: 300; display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow-lg); overflow: hidden; }
+:root[data-theme="dark"] .sel-pop { background: var(--surface-2); }
+.sel-search { display: flex; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--border-soft); color: var(--faint); }
+.sel-search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; color: var(--text); font-size: 13px; }
+.sel-list { overflow-y: auto; padding: 5px; }
+.sel-opt { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 11px; border-radius: 8px; font-size: 13.5px; color: var(--text-2); cursor: pointer; }
+.sel-opt.active { background: var(--surface-3); color: var(--text); }
+.sel-opt.selected { color: var(--primary); font-weight: 700; }
+.sel-opt svg { flex: none; }
+.sel-empty { padding: 14px; text-align: center; color: var(--faint); font-size: 13px; }
+.field .sel-input { width: 100%; min-height: 42px; border: 1px solid var(--border); background: var(--surface); border-radius: 9px; padding: 9px 12px; outline: none; color: var(--text); font-size: 13.5px; }
+.field .sel-input:focus { border-color: var(--primary); box-shadow: var(--focus-ring); }
+
+.unit { font-size: 13px; font-weight: 500; color: var(--muted); margin-inline-start: 6px; }

@@ -113,10 +113,12 @@ export function parseDuration(input: unknown): number | null {
   return null;
 }
 
-/** 90 → "۱:۳۰", 120 → "۲:۰۰" (hours:minutes, Persian digits). */
+/** Smallest unit of logged time: half an hour. */
+export const MINUTES_STEP = 30;
+
+/** Hours as a plain number in Persian digits: 120 → "۲", 150 → "۲٫۵" (never "2:30"). */
 export function formatHours(minutes: number) {
-  const h = Math.floor(minutes / 60), m = minutes % 60;
-  return `${h.toLocaleString("fa-IR")}:${m.toLocaleString("fa-IR", { minimumIntegerDigits: 2 })}`;
+  return (minutes / 60).toLocaleString("fa-IR", { maximumFractionDigits: 2, useGrouping: false });
 }
 
 /** 90 → 1.5 (for charts and API consumers). */

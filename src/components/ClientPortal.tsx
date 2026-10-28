@@ -3,6 +3,7 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { BadgeCheck, CalendarDays, Check, CheckCircle2, ClipboardList, Clock3, LogOut, MessageSquare, Printer, TriangleAlert } from "lucide-react";
 import { Logo } from "@/components/Logo";
+import { Select } from "@/components/Select";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { BRAND } from "@/lib/brand";
 import { digits, formatDate, formatHours, relativeLabel } from "@/lib/dates";
@@ -78,12 +79,12 @@ export function ClientPortal({ companyId }: { companyId: number }) {
       <div className="cp-tabs"><button className={tab === "hours" ? "filter-active" : ""} onClick={() => setTab("hours")}><Clock3 size={16} /> ساعت‌ها</button><button className={tab === "tasks" ? "filter-active" : ""} onClick={() => setTab("tasks")}><ClipboardList size={16} /> کارها{myTasks.some(t => !t.isDone) && <small className="cp-dot" />}</button></div>
 
       {tab === "hours" ? <>
-        <div className="cp-month-row"><label className="field"><span>ماه</span><select value={data.month} onChange={e => setMonth(e.target.value)}>{monthOptions.map(m => <option key={m.month} value={m.month}>{m.label}</option>)}</select></label></div>
+        <div className="cp-month-row"><label className="field"><span>ماه</span><Select value={data.month} onChange={setMonth} options={monthOptions.map(m => ({ value: m.month, label: m.label }))} /></label></div>
         <div className="stats-grid cp-stats">
-          <div className="stat-card"><div className="stat-label">ساعت {data.monthLabel}</div><div className="stat-value">{formatHours(data.monthMinutes)}</div>{data.capMinutes ? <><div className="progress-track cp-cap"><div style={{ width: `${pct}%`, backgroundColor: data.overCap ? "var(--danger)" : "var(--primary-solid)" }} /></div><div className="stat-foot">{data.overCap ? `از سقف ${digits(data.company.monthlyCapHours!)} ساعت گذشته` : `از سقف ${digits(data.company.monthlyCapHours!)} ساعت`}</div></> : <div className="stat-foot">ساعت کار ثبت‌شده</div>}</div>
-          <div className="stat-card"><div className="stat-label">مجموع کل</div><div className="stat-value">{formatHours(data.totalMinutes)}</div><div className="stat-foot">از ابتدای همکاری</div></div>
-          <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک نفر</div>{data.byPerson.length ? data.byPerson.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}</b></div>) : <div className="stat-foot">—</div>}</div>
-          <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک پروژه</div>{data.byProject.length ? data.byProject.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}</b></div>) : <div className="stat-foot">—</div>}</div>
+          <div className="stat-card"><div className="stat-label">ساعت {data.monthLabel}</div><div className="stat-value">{formatHours(data.monthMinutes)}<span className="unit">ساعت</span></div>{data.capMinutes ? <><div className="progress-track cp-cap"><div style={{ width: `${pct}%`, backgroundColor: data.overCap ? "var(--danger)" : "var(--primary-solid)" }} /></div><div className="stat-foot">{data.overCap ? `از سقف ${digits(data.company.monthlyCapHours!)} ساعت گذشته` : `از سقف ${digits(data.company.monthlyCapHours!)} ساعت`}</div></> : <div className="stat-foot">ساعت کار ثبت‌شده</div>}</div>
+          <div className="stat-card"><div className="stat-label">مجموع کل</div><div className="stat-value">{formatHours(data.totalMinutes)}<span className="unit">ساعت</span></div><div className="stat-foot">از ابتدای همکاری</div></div>
+          <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک نفر</div>{data.byPerson.length ? data.byPerson.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>) : <div className="stat-foot">—</div>}</div>
+          <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک پروژه</div>{data.byProject.length ? data.byProject.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>) : <div className="stat-foot">—</div>}</div>
         </div>
 
         <section className={`panel cp-approval ${data.approval && !data.approval.changedSince ? "ok" : data.overCap ? "warn" : ""}`}>

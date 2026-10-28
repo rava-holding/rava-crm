@@ -213,13 +213,13 @@ export const mcpHandler = createMcpHandler(server => {
   // ---- time tracking and the client portal ----
   server.registerTool("log_time", {
     title: "Log time",
-    description: "Log hours worked on a project (by you or a team member). The client sees these entries (date, person, hours, description) in their portal and weekly report, so write the description for the client. hours accepts 1.5, \"1:30\" or \"90m\".",
-    inputSchema: z.object({ projectId: id, person: z.string().min(1).describe("Who did the work, e.g. امید"), hours: z.union([z.number().positive().max(24), z.string()]), date: dateArg.optional().describe("Defaults to today"), description: z.string().optional() }), annotations: write,
+    description: "Log hours worked on a project (by you or a team member). The client sees these entries (date, person, hours, description) in their portal and weekly report, so write the description for the client. Time is in half-hour steps (0.5, 1, 1.5 …); the smallest unit is 0.5 hour and other values are rejected.",
+    inputSchema: z.object({ projectId: id, person: z.string().min(1).describe("Who did the work, e.g. امید"), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …"), date: dateArg.optional().describe("Defaults to today"), description: z.string().optional() }), annotations: write,
   }, ({ date, ...args }) => run(() => portal.addTimeEntry({ ...args, workDate: date })));
 
   server.registerTool("update_time_entry", {
     title: "Update time entry", description: "Change a time entry (person, hours, date or description). Only the fields you pass change. Deleting is done in the web app.",
-    inputSchema: z.object({ entryId: id, projectId: id.optional(), person: z.string().optional(), hours: z.union([z.number().positive().max(24), z.string()]).optional(), date: dateArg.optional(), description: z.string().optional() }), annotations: write,
+    inputSchema: z.object({ entryId: id, projectId: id.optional(), person: z.string().optional(), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …").optional(), date: dateArg.optional(), description: z.string().optional() }), annotations: write,
   }, ({ entryId, date, ...args }) => run(() => portal.updateTimeEntry(entryId, { ...args, ...(date !== undefined ? { workDate: date } : {}) })));
 
   server.registerTool("list_time_entries", {

@@ -3,7 +3,7 @@ import { db } from "@/db";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
-import { currentMonth, jalaliMonth, monthLabel, parseDuration, todayISO, weekRange } from "@/lib/dates";
+import { MINUTES_STEP, currentMonth, jalaliMonth, monthLabel, parseDuration, todayISO, weekRange } from "@/lib/dates";
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
 
@@ -24,7 +24,8 @@ async function entryValues(input: Input, partial: boolean) {
   if (!partial || has(input, "person")) { v.person = text(input.person); if (!v.person) throw new CrmError("نام نفر الزامی است."); }
   if (!partial || has(input, "hours") || has(input, "minutes")) {
     const minutes = has(input, "minutes") ? Math.round(number(input.minutes)) : parseDuration(input.hours);
-    if (!minutes || minutes < 1 || minutes > 1440) throw new CrmError("مدت نامعتبر است. مثال: ۱.۵ یا ۱:۳۰ (حداکثر ۲۴ ساعت در یک ورودی).");
+    if (!minutes || minutes < MINUTES_STEP || minutes > 1440) throw new CrmError("مدت نامعتبر است. حداقل نیم‌ساعت و حداکثر ۲۴ ساعت در یک ورودی.");
+    if (minutes % MINUTES_STEP !== 0) throw new CrmError("کمترین واحد ساعت، نیم‌ساعت است. مثال: ۱ یا ۱.۵ یا ۲.");
     v.minutes = minutes;
   }
   if (!partial || has(input, "workDate")) v.workDate = date(input.workDate) || todayISO();

@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { Clock3, Pencil, Plus, Trash2 } from "lucide-react";
+import { Select } from "@/components/Select";
 import type { TimeEntry } from "@/components/portal-types";
 import { currentMonth, digits, formatDate, formatHours, jalaliMonth, monthLabel } from "@/lib/dates";
 
@@ -25,12 +26,12 @@ export function HoursSection({ entries, companies, onAdd, onEdit, onDelete }: Pr
   return <>
     <div className="page-heading"><div><div className="eyebrow">ساعت کار</div><h1>ساعت‌ها</h1><p>ساعت‌هایی که شما و تیم روی پروژه‌ها گذاشته‌اید.</p></div><button className="button-primary" onClick={onAdd}><Plus size={19} /> ثبت ساعت</button></div>
     <div className="list-toolbar hours-filters">
-      <label className="field"><span>ماه</span><select value={month} onChange={e => setMonth(e.target.value)}>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select></label>
-      <label className="field"><span>شرکت</span><select value={company} onChange={e => setCompany(e.target.value)}><option value="">همه</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
-      <label className="field"><span>نفر</span><select value={person} onChange={e => setPerson(e.target.value)}><option value="">همه</option>{people.map(p => <option key={p}>{p}</option>)}</select></label>
+      <label className="field"><span>ماه</span><Select value={month} onChange={setMonth} options={months.map(m => ({ value: m, label: monthLabel(m) }))} /></label>
+      <label className="field"><span>شرکت</span><Select value={company} onChange={setCompany} options={[{ value: "", label: "همه" }, ...companies.map(c => ({ value: String(c.id), label: c.name }))]} /></label>
+      <label className="field"><span>نفر</span><Select value={person} onChange={setPerson} options={[{ value: "", label: "همه" }, ...people.map(p => ({ value: p, label: p }))]} /></label>
     </div>
     <div className="stats-grid hours-stats">
-      <div className="stat-card"><div className="stat-icon stat-purple"><Clock3 size={21} /></div><div className="stat-label">مجموع {monthLabel(month)}</div><div className="stat-value">{formatHours(total)}</div><div className="stat-foot">{digits(rows.length)} ورودی</div></div>
+      <div className="stat-card"><div className="stat-icon stat-purple"><Clock3 size={21} /></div><div className="stat-label">مجموع {monthLabel(month)}</div><div className="stat-value">{formatHours(total)}<span className="unit">ساعت</span></div><div className="stat-foot">{digits(rows.length)} ورودی</div></div>
       <div className="stat-card hours-list"><div className="stat-label">به تفکیک نفر</div>{by(e => e.person).map(([n, m]) => <div className="cp-row" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}{!rows.length && <div className="stat-foot">—</div>}</div>
       <div className="stat-card hours-list"><div className="stat-label">به تفکیک شرکت</div>{by(e => e.companyName || "بدون شرکت").map(([n, m]) => <div className="cp-row" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}{!rows.length && <div className="stat-foot">—</div>}</div>
       <div className="stat-card hours-list"><div className="stat-label">به تفکیک پروژه</div>{by(e => e.projectName).map(([n, m]) => <div className="cp-row" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}{!rows.length && <div className="stat-foot">—</div>}</div>

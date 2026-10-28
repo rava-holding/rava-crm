@@ -47,7 +47,8 @@ export function renderPdf(html: string): Promise<Buffer> {
   const job = queue.then(async () => {
     const executablePath = chromePath();
     if (!executablePath) throw new Error("Chrome برای ساخت PDF نصب نشده است (CHROME_PATH).");
-    const browser = await puppeteer.launch({ executablePath, headless: true, args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--font-render-hinting=none"] });
+    // chrome-headless-shell (installed on the server) needs the "shell" mode; a full Chrome (Mac) uses the new headless.
+    const browser = await puppeteer.launch({ executablePath, headless: executablePath.includes("headless-shell") ? "shell" : true, args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--font-render-hinting=none"] });
     const killer = setTimeout(() => { void browser.close().catch(() => {}); }, 45_000);
     try {
       const page = await browser.newPage();

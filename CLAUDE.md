@@ -9,6 +9,10 @@ Whenever a new feature, entity, field or capability is added to the web app, add
 - Update the MCP page examples/steps (`src/components/McpSection.tsx`) when the feature changes how people use the AI.
 - Test the new tools with real JSON-RPC calls before deploying.
 
+## UI rules
+- **Never use the browser's native dropdown** (`<select>`, `<datalist>`, native `<input type="date">` pickers). Always use the project's own components: `src/components/Select.tsx` (`Select` and `ComboInput`) and `JalaliDateInput`. Native dropdowns look different in every browser, ignore the dark theme and break RTL.
+- Hours are shown as plain numbers (`12`, `12.5`), never `12:00`; the smallest unit is half an hour (0.5). Use `formatHours` from `src/lib/dates.ts`.
+
 ## Other conventions
 - UI text and replies to the user are in Persian; dates shown in Shamsi (`src/lib/dates.ts`).
 - Dark mode: neutral graphite tokens in `globals.css`; check WCAG contrast for new colors.
