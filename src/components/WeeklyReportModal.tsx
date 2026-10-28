@@ -31,13 +31,13 @@ export function WeeklyReportModal({ companyId, companyName, users, mailConfigure
   // eslint-disable-next-line react-hooks/set-state-in-effect -- load the preview for the chosen week
   useEffect(() => { load(weekStart); }, [load, weekStart]);
 
-  async function send() {
+  async function send(reviewOnly = false) {
     setBusy(true); setError("");
     try {
-      const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "report.send", payload: { companyId, weekStart: preview?.week.start, note, recipients: picked, copyToOwner: copy, force } }) });
+      const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "report.send", payload: { companyId, weekStart: preview?.week.start, note, recipients: picked, copyToOwner: copy, force, onlyToOwner: reviewOnly } }) });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "ارسال ممکن نشد");
-      onSent(`گزارش برای ${json.recipients.length.toLocaleString("fa-IR")} نفر ارسال شد${json.pdf ? "" : " (بدون PDF)"}`);
+      onSent(json.reviewOnly ? `نسخه‌ی بررسی برای خودتان ارسال شد${json.pdf ? "" : " (بدون PDF)"}` : `گزارش برای ${json.recipients.length.toLocaleString("fa-IR")} نفر ارسال شد${json.pdf ? "" : " (بدون PDF)"}`);
     } catch (e) { setError(e instanceof Error ? e.message : "ارسال ممکن نشد"); }
     finally { setBusy(false); }
   }
@@ -64,7 +64,8 @@ export function WeeklyReportModal({ companyId, companyName, users, mailConfigure
       {error && <div className="login-error">{error}</div>}
       <div className="modal-actions">
         {preview && <a className="button-secondary" href={`/api/report?companyId=${companyId}&weekStart=${preview.week.start}&pdf=1`} target="_blank" rel="noreferrer"><FileText size={16} /> پیش‌نمایش PDF</a>}
-        <button className="button-primary" disabled={busy || !preview || !picked.length || !mailConfigured || needsForce} onClick={send}><Mail size={17} /> {busy ? "در حال ارسال..." : "ارسال به کارفرما"}</button>
+        <button className="button-secondary" disabled={busy || !preview || !mailConfigured} onClick={() => send(true)}><Mail size={16} /> فقط برای خودم</button>
+        <button className="button-primary" disabled={busy || !preview || !picked.length || !mailConfigured || needsForce} onClick={() => send(false)}><Mail size={17} /> {busy ? "در حال ارسال..." : "ارسال به کارفرما"}</button>
       </div>
     </div>
   </div></div>;

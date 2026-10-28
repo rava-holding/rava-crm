@@ -37,15 +37,18 @@ ${button(link, "مشاهده و تایید گزارش")}
 <p style="font-size:12.5px;color:#6f7d82;margin:0">جزئیات کامل ورودی‌ها در فایل PDF پیوست است. برای دیدن گزارش آنلاین و تایید یا کامنت گذاشتن، با ایمیل خود وارد شوید.</p>`);
 }
 
-export async function sendWeeklyReport(opts: { companyId: number; weekStart?: string; note?: string; recipients?: string[]; copyToOwner?: boolean; force?: boolean }) {
+export async function sendWeeklyReport(opts: { companyId: number; weekStart?: string; note?: string; recipients?: string[]; copyToOwner?: boolean; force?: boolean; onlyToOwner?: boolean }) {
   if (!mailConfigured()) throw new CrmError("ارسال ایمیل پیکربندی نشده است.");
   const report = await buildWeeklyReport(opts.companyId, opts.weekStart);
+  // Review copy: goes ONLY to the owner, never to a client, and is not recorded as "sent to the client".
+  const review = !!opts.onlyToOwner;
+  if (review && !ownerEmail()) throw new CrmError("ایمیل صاحب‌حساب (OWNER_EMAIL) تنظیم نشده است.");
   const allowed = (await listClientUsers(opts.companyId)).map(u => u.email);
-  const recipients = (opts.recipients?.length ? opts.recipients.map(e => e.toLowerCase()) : allowed).filter(e => allowed.includes(e));
+  const recipients = review ? [ownerEmail()] : (opts.recipients?.length ? opts.recipients.map(e => e.toLowerCase()) : allowed).filter(e => allowed.includes(e));
   if (!recipients.length) throw new CrmError("هیچ گیرنده‌ای برای این شرکت ثبت نشده است. ابتدا یک کاربر کلاینت اضافه کنید.");
-  if (report.alreadySentAt && !opts.force) throw new CrmError("گزارش این هفته قبلاً ارسال شده است. برای ارسال دوباره، تایید کنید.");
+  if (!review && report.alreadySentAt && !opts.force) throw new CrmError("گزارش این هفته قبلاً ارسال شده است. برای ارسال دوباره، تایید کنید.");
 
-  const note = (opts.note ?? "").trim();
+  const note = [review ? "نسخه‌ی بررسی برای شماست؛ برای کارفرما ارسال نشده است." : "", (opts.note ?? "").trim()].filter(Boolean).join("\n");
   const summary = weeklySummaryText(report);
   let attachments: Attachment[] = [];
   let pdf = true;
@@ -53,10 +56,10 @@ export async function sendWeeklyReport(opts: { companyId: number; weekStart?: st
   catch (error) { pdf = false; console.error("weekly PDF failed, sending without it", error); }
 
   await sendMail({
-    to: recipients, bcc: opts.copyToOwner !== false && ownerEmail() ? ownerEmail() : undefined,
-    subject: `گزارش هفتگی ${report.company.name} — ${range(report)}`,
+    to: recipients, bcc: !review && opts.copyToOwner !== false && ownerEmail() ? ownerEmail() : undefined,
+    subject: `${review ? "[نسخه‌ی بررسی] " : ""}گزارش هفتگی ${report.company.name} — ${range(report)}`,
     html: weeklyHtml(report, note, summary), attachments,
   });
-  await recordReportEmail(opts.companyId, report.week, recipients, report.totalMinutes, note);
-  return { recipients, pdf, week: report.week, totalMinutes: report.totalMinutes };
+  if (!review) await recordReportEmail(opts.companyId, report.week, recipients, report.totalMinutes, note);
+  return { recipients, reviewOnly: review, pdf, week: report.week, totalMinutes: report.totalMinutes };
 }
