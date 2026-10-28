@@ -1,5 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import * as crm from "@/lib/crm";
+import * as portal from "@/lib/portal";
+import { mailConfigured } from "@/lib/email";
+import * as weekly from "@/lib/weekly";
 
 export const dynamic = "force-dynamic";
 
@@ -11,7 +14,8 @@ const fail = (error: unknown, fallback: string) => {
 
 export async function GET() {
   try {
-    return NextResponse.json(await crm.getAll());
+    const [base, extra] = await Promise.all([crm.getAll(), portal.getPortalAdminData()]);
+    return NextResponse.json({ ...base, ...extra, mailConfigured: mailConfigured() });
   } catch (error) {
     return fail(error, "دریافت اطلاعات ممکن نشد.");
   }
@@ -23,7 +27,12 @@ export async function POST(request: NextRequest) {
     const id = Number(payload.id) || 0;
     const [kind, verb] = String(action).split(".");
 
-    if (action === "company.create") await crm.createCompany(payload);
+    if (action === "time.create") await portal.addTimeEntry(payload);
+    else if (action === "time.update") await portal.updateTimeEntry(id, payload);
+    else if (action === "clientUser.create") await portal.inviteClientUser(Number(payload.companyId) || 0, payload.email, payload.name);
+    else if (action === "comment.reply") await portal.addOwnerComment(Number(payload.companyId) || 0, { month: String(payload.month || ""), entryId: Number(payload.entryId) || undefined, taskId: Number(payload.taskId) || undefined, body: payload.body });
+    else if (action === "report.send") { const r = await weekly.sendWeeklyReport({ companyId: Number(payload.companyId) || 0, weekStart: payload.weekStart, note: payload.note, recipients: Array.isArray(payload.recipients) ? payload.recipients : undefined, copyToOwner: payload.copyToOwner !== false, force: Boolean(payload.force) }); return NextResponse.json({ success: true, ...r }); }
+    else if (action === "company.create") await crm.createCompany(payload);
     else if (action === "company.update") await crm.updateCompany(id, payload);
     else if (action === "project.create") await crm.createProject(payload);
     else if (action === "project.update") await crm.updateProject(id, payload);
@@ -34,7 +43,7 @@ export async function POST(request: NextRequest) {
     else if (action === "followup.update") await crm.updateFollowup(id, payload);
     else if (action === "followup.toggle") await crm.setFollowupDone(id, Boolean(payload.isDone));
     else if (action === "file.create") await crm.createFile(payload);
-    else if (verb === "delete" && kind in { company: 1, project: 1, contact: 1, activity: 1, followup: 1, file: 1 }) await crm.remove(kind as crm.Kind, id);
+    else if (verb === "delete" && kind in { timeEntry: 1, clientUser: 1, company: 1, project: 1, contact: 1, activity: 1, followup: 1, file: 1 }) await crm.remove(kind as crm.Kind, id);
     else return NextResponse.json({ error: "درخواست نامعتبر است." }, { status: 400 });
 
     return NextResponse.json({ success: true });

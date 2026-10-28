@@ -1,0 +1,45 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import { Clock3, Pencil, Plus, Trash2 } from "lucide-react";
+import type { TimeEntry } from "@/components/portal-types";
+import { currentMonth, digits, formatDate, formatHours, jalaliMonth, monthLabel } from "@/lib/dates";
+
+type Props = {
+  entries: TimeEntry[]; companies: { id: number; name: string }[];
+  onAdd: () => void; onEdit: (e: TimeEntry) => void; onDelete: (e: TimeEntry) => void;
+};
+
+/** The «ساعت‌ها» page: all logged time, filtered by month, company and person. */
+export function HoursSection({ entries, companies, onAdd, onEdit, onDelete }: Props) {
+  const [month, setMonth] = useState(currentMonth());
+  const [company, setCompany] = useState("");
+  const [person, setPerson] = useState("");
+
+  const months = useMemo(() => [...new Set([currentMonth(), ...entries.map(e => jalaliMonth(e.workDate))])].sort().reverse(), [entries]);
+  const people = useMemo(() => [...new Set(entries.map(e => e.person))].sort(), [entries]);
+  const rows = entries.filter(e => jalaliMonth(e.workDate) === month && (!company || String(e.companyId) === company) && (!person || e.person === person));
+  const total = rows.reduce((a, e) => a + e.minutes, 0);
+  const by = (key: (e: TimeEntry) => string) => { const m = new Map<string, number>(); for (const e of rows) m.set(key(e), (m.get(key(e)) ?? 0) + e.minutes); return [...m].sort((a, b) => b[1] - a[1]); };
+
+  return <>
+    <div className="page-heading"><div><div className="eyebrow">ساعت کار</div><h1>ساعت‌ها</h1><p>ساعت‌هایی که شما و تیم روی پروژه‌ها گذاشته‌اید.</p></div><button className="button-primary" onClick={onAdd}><Plus size={19} /> ثبت ساعت</button></div>
+    <div className="list-toolbar hours-filters">
+      <label className="field"><span>ماه</span><select value={month} onChange={e => setMonth(e.target.value)}>{months.map(m => <option key={m} value={m}>{monthLabel(m)}</option>)}</select></label>
+      <label className="field"><span>شرکت</span><select value={company} onChange={e => setCompany(e.target.value)}><option value="">همه</option>{companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+      <label className="field"><span>نفر</span><select value={person} onChange={e => setPerson(e.target.value)}><option value="">همه</option>{people.map(p => <option key={p}>{p}</option>)}</select></label>
+    </div>
+    <div className="stats-grid hours-stats">
+      <div className="stat-card"><div className="stat-icon stat-purple"><Clock3 size={21} /></div><div className="stat-label">مجموع {monthLabel(month)}</div><div className="stat-value">{formatHours(total)}</div><div className="stat-foot">{digits(rows.length)} ورودی</div></div>
+      <div className="stat-card hours-list"><div className="stat-label">به تفکیک نفر</div>{by(e => e.person).map(([n, m]) => <div className="cp-row" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}{!rows.length && <div className="stat-foot">—</div>}</div>
+      <div className="stat-card hours-list"><div className="stat-label">به تفکیک شرکت</div>{by(e => e.companyName || "بدون شرکت").map(([n, m]) => <div className="cp-row" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}{!rows.length && <div className="stat-foot">—</div>}</div>
+      <div className="stat-card hours-list"><div className="stat-label">به تفکیک پروژه</div>{by(e => e.projectName).map(([n, m]) => <div className="cp-row" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}{!rows.length && <div className="stat-foot">—</div>}</div>
+    </div>
+    <section className="panel detail-panel">
+      {rows.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th><th /></tr></thead><tbody>
+        {rows.map(e => <tr key={e.id}><td>{formatDate(e.workDate)}</td><td>{e.person}</td><td>{e.projectName}{e.companyName ? <small className="hours-company"> · {e.companyName}</small> : null}</td><td className="cp-num">{formatHours(e.minutes)}</td><td className="cp-desc">{e.description || "—"}</td>
+          <td className="hours-actions"><button className="icon-button tiny" title="ویرایش" onClick={() => onEdit(e)}><Pencil size={15} /></button><button className="icon-button tiny danger-on-hover" title="حذف" onClick={() => onDelete(e)}><Trash2 size={15} /></button></td></tr>)}
+      </tbody></table></div> : <div className="empty-state"><div className="empty-icon"><Clock3 size={23} /></div><strong>ساعتی ثبت نشده</strong><p>با «ثبت ساعت» اولین ورودی را اضافه کنید.</p></div>}
+    </section>
+  </>;
+}

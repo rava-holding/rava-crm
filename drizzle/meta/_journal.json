@@ -15,6 +15,13 @@
       "when": 1792963493947,
       "tag": "0001_companies",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1793184600462,
+      "tag": "0002_time_and_client_portal",
+      "breakpoints": true
     }
   ]
 }

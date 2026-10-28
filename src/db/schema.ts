@@ -1,4 +1,4 @@
-import { boolean, integer, pgTable, serial, text, timestamp } from "drizzle-orm/pg-core";
+import { boolean, integer, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const companies = pgTable("companies", {
   id: serial("id").primaryKey(),
@@ -9,6 +9,7 @@ export const companies = pgTable("companies", {
   website: text("website").notNull().default(""),
   address: text("address").notNull().default(""),
   notes: text("notes").notNull().default(""),
+  monthlyCapHours: integer("monthly_cap_hours"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -54,6 +55,11 @@ export const followups = pgTable("followups", {
   dueDate: text("due_date").notNull().default(""),
   isDone: boolean("is_done").notNull().default(false),
   priority: text("priority").notNull().default("معمولی"),
+  // "team" = our task, "client" = waiting on the client. Clients only ever see rows with sharedWithClient = true.
+  ownerSide: text("owner_side").notNull().default("team"),
+  assignee: text("assignee").notNull().default(""),
+  sharedWithClient: boolean("shared_with_client").notNull().default(false),
+  doneByClientUserId: integer("done_by_client_user_id"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -65,4 +71,68 @@ export const files = pgTable("files", {
   dataUrl: text("data_url").notNull(),
   category: text("category").notNull().default("فایل"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const timeEntries = pgTable("time_entries", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  person: text("person").notNull(),
+  workDate: text("work_date").notNull(),
+  minutes: integer("minutes").notNull(),
+  description: text("description").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const clientUsers = pgTable("client_users", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  email: text("email").notNull(),
+  name: text("name").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  lastLoginAt: timestamp("last_login_at"),
+}, t => [uniqueIndex("client_users_email_company").on(t.email, t.companyId)]);
+
+export const loginTokens = pgTable("login_tokens", {
+  id: serial("id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  clientUserId: integer("client_user_id").notNull().references(() => clientUsers.id, { onDelete: "cascade" }),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const reportApprovals = pgTable("report_approvals", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  month: text("month").notNull(), // Jalali "1405-08"
+  clientUserId: integer("client_user_id").references(() => clientUsers.id, { onDelete: "set null" }),
+  approverName: text("approver_name").notNull().default(""),
+  approverEmail: text("approver_email").notNull().default(""),
+  approvedMinutes: integer("approved_minutes").notNull(),
+  approvedAt: timestamp("approved_at").notNull().defaultNow(),
+});
+
+export const reportComments = pgTable("report_comments", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  month: text("month").notNull().default(""),
+  entryId: integer("entry_id").references(() => timeEntries.id, { onDelete: "cascade" }),
+  taskId: integer("task_id").references(() => followups.id, { onDelete: "cascade" }),
+  authorKind: text("author_kind").notNull(), // "client" | "owner"
+  authorName: text("author_name").notNull(),
+  clientUserId: integer("client_user_id").references(() => clientUsers.id, { onDelete: "set null" }),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export const reportEmails = pgTable("report_emails", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  weekStart: text("week_start").notNull(),
+  weekEnd: text("week_end").notNull(),
+  recipients: text("recipients").notNull(),
+  totalMinutes: integer("total_minutes").notNull(),
+  note: text("note").notNull().default(""),
+  sentAt: timestamp("sent_at").notNull().defaultNow(),
 });

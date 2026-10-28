@@ -1,26 +1,26 @@
 import { db } from "@/db";
-import { activities, companies, contacts, files, followups, projects } from "@/db/schema";
+import { activities, clientUsers, companies, contacts, files, followups, projects, timeEntries } from "@/db/schema";
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES } from "@/lib/constants";
-export { ACTIVITY_KINDS, FILE_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES };
+import { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES } from "@/lib/constants";
+export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES };
 
 export class CrmError extends Error {}
 
-type Input = Record<string, unknown>;
-const text = (value: unknown) => typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
-const number = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0;
-const has = (input: Input, key: string) => input[key] !== undefined && input[key] !== null;
-const oneOf = <T extends readonly string[]>(list: T, value: unknown, fallback: T[number]): T[number] => list.includes(text(value)) ? text(value) : fallback;
-function date(value: unknown) {
+export type Input = Record<string, unknown>;
+export const text = (value: unknown) => typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "";
+export const number = (value: unknown) => Number.isFinite(Number(value)) ? Number(value) : 0;
+export const has = (input: Input, key: string) => input[key] !== undefined && input[key] !== null;
+export const oneOf = <T extends readonly string[]>(list: T, value: unknown, fallback: T[number]): T[number] => list.includes(text(value)) ? text(value) : fallback;
+export function date(value: unknown) {
   const normalized = normalizeDate(value);
   if (normalized === null) throw new CrmError("تاریخ نامعتبر است. قالب درست: 1405-08-10 یا 2026-10-31");
   return normalized;
 }
-async function one<T>(rows: Promise<T[]>, message: string) {
+export async function one<T>(rows: Promise<T[]>, message: string) {
   const [row] = await rows;
   if (!row) throw new CrmError(message);
   return row;
@@ -68,13 +68,14 @@ export async function searchContacts(search = "") {
 }
 
 export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" | "all";
-export async function listFollowups(scope: FollowupScope = "open", projectId?: number) {
+export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string) {
   const rows = await db.select({ followup: followups, projectName: projects.name, client: projects.client })
     .from(followups).innerJoin(projects, eq(followups.projectId, projects.id))
     .where(projectId ? eq(followups.projectId, projectId) : undefined)
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   const today = todayISO();
   return rows.map(r => ({ ...r.followup, projectName: r.projectName, client: r.client })).filter(f => {
+    if (ownerSide && f.ownerSide !== ownerSide) return false;
     if (scope === "all") return true;
     if (scope === "done") return f.isDone;
     if (f.isDone) return false;
@@ -145,6 +146,11 @@ function companyValues(input: Input, partial: boolean) {
   const v: Partial<typeof companies.$inferInsert> = {};
   if (!partial || has(input, "name")) { v.name = text(input.name); if (!v.name) throw new CrmError("نام شرکت الزامی است."); }
   for (const key of ["industry", "phone", "email", "website", "address", "notes"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  if (has(input, "monthlyCapHours") || input.monthlyCapHours === null) {
+    const cap = text(input.monthlyCapHours) === "" ? null : Math.round(number(input.monthlyCapHours));
+    if (cap !== null && (cap < 1 || cap > 744)) throw new CrmError("سقف ساعت ماهانه باید بین ۱ تا ۷۴۴ باشد.");
+    v.monthlyCapHours = cap;
+  }
   return v;
 }
 const isDuplicate = (e: unknown) => (e as { code?: string; cause?: { code?: string } })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505";
@@ -247,7 +253,10 @@ async function followupValues(input: Input, partial: boolean) {
   if (!partial || has(input, "title")) { v.title = text(input.title); if (!v.title) throw new CrmError("عنوان پیگیری الزامی است."); }
   if (!partial || has(input, "dueDate")) v.dueDate = date(input.dueDate);
   if (!partial || has(input, "priority")) v.priority = oneOf(PRIORITIES, input.priority, "معمولی");
-  if (has(input, "isDone")) v.isDone = Boolean(input.isDone);
+  if (!partial || has(input, "ownerSide")) v.ownerSide = oneOf(OWNER_SIDES, input.ownerSide, "team");
+  if (!partial || has(input, "assignee")) v.assignee = text(input.assignee);
+  if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
+  if (has(input, "isDone")) { v.isDone = Boolean(input.isDone); v.doneByClientUserId = null; }
   return v;
 }
 export async function createFollowup(input: Input) {
@@ -269,7 +278,7 @@ export async function createFile(input: Input) {
   return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
-const tables = { company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files };
+const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files };
 export type Kind = keyof typeof tables;
 export async function remove(kind: Kind, id: number) {
   const table = tables[kind];

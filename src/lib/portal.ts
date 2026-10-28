@@ -1,0 +1,277 @@
+import { createHash, randomBytes } from "node:crypto";
+import { db } from "@/db";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
+import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
+import { currentMonth, jalaliMonth, monthLabel, parseDuration, todayISO, weekRange } from "@/lib/dates";
+
+// Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
+
+export const OWNER_NAME = process.env.OWNER_NAME || "امید";
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const sha = (value: string) => createHash("sha256").update(value).digest("hex");
+
+/* ---------- time entries ---------- */
+
+async function entryValues(input: Input, partial: boolean) {
+  const v: Partial<typeof timeEntries.$inferInsert> = {};
+  if (!partial || has(input, "projectId")) {
+    const projectId = number(input.projectId);
+    if (!projectId) throw new CrmError("انتخاب پروژه الزامی است.");
+    await one(db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.");
+    v.projectId = projectId;
+  }
+  if (!partial || has(input, "person")) { v.person = text(input.person); if (!v.person) throw new CrmError("نام نفر الزامی است."); }
+  if (!partial || has(input, "hours") || has(input, "minutes")) {
+    const minutes = has(input, "minutes") ? Math.round(number(input.minutes)) : parseDuration(input.hours);
+    if (!minutes || minutes < 1 || minutes > 1440) throw new CrmError("مدت نامعتبر است. مثال: ۱.۵ یا ۱:۳۰ (حداکثر ۲۴ ساعت در یک ورودی).");
+    v.minutes = minutes;
+  }
+  if (!partial || has(input, "workDate")) v.workDate = date(input.workDate) || todayISO();
+  if (!partial || has(input, "description")) v.description = text(input.description);
+  return v;
+}
+
+export async function addTimeEntry(input: Input) {
+  return one(db.insert(timeEntries).values(await entryValues(input, false) as typeof timeEntries.$inferInsert).returning(), "ثبت ساعت ممکن نشد.");
+}
+export async function updateTimeEntry(id: number, input: Input) {
+  const values = { ...(await entryValues(input, true)), updatedAt: new Date() };
+  return one(db.update(timeEntries).set(values).where(eq(timeEntries.id, id)).returning(), "ورودی پیدا نشد.");
+}
+
+export type TimeFilter = { companyId?: number; projectId?: number; person?: string; month?: string; from?: string; to?: string };
+export async function listTimeEntries(f: TimeFilter = {}) {
+  const conditions = [];
+  if (f.companyId) conditions.push(eq(projects.companyId, f.companyId));
+  if (f.projectId) conditions.push(eq(timeEntries.projectId, f.projectId));
+  if (f.person) conditions.push(eq(timeEntries.person, f.person));
+  if (f.from) conditions.push(gte(timeEntries.workDate, f.from));
+  if (f.to) conditions.push(lte(timeEntries.workDate, f.to));
+  const rows = await db.select({ entry: timeEntries, projectName: projects.name, companyId: projects.companyId, companyName: companies.name })
+    .from(timeEntries).innerJoin(projects, eq(timeEntries.projectId, projects.id)).leftJoin(companies, eq(projects.companyId, companies.id))
+    .where(conditions.length ? and(...conditions) : undefined)
+    .orderBy(desc(timeEntries.workDate), desc(timeEntries.id));
+  return rows.map(r => ({ ...r.entry, projectName: r.projectName, companyId: r.companyId, companyName: r.companyName ?? "" }))
+    .filter(e => !f.month || jalaliMonth(e.workDate) === f.month);
+}
+
+type Entry = Awaited<ReturnType<typeof listTimeEntries>>[number];
+function group(entries: Entry[], key: (e: Entry) => string) {
+  const map = new Map<string, number>();
+  for (const e of entries) map.set(key(e), (map.get(key(e)) ?? 0) + e.minutes);
+  return [...map].map(([name, minutes]) => ({ name, minutes })).sort((a, b) => b.minutes - a.minutes);
+}
+
+export async function getTimeSummary(companyId: number, month?: string) {
+  const company = await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  const entries = await listTimeEntries({ companyId });
+  const key = month || currentMonth();
+  const inMonth = entries.filter(e => jalaliMonth(e.workDate) === key);
+  const monthMinutes = inMonth.reduce((a, e) => a + e.minutes, 0);
+  const capMinutes = company.monthlyCapHours ? company.monthlyCapHours * 60 : null;
+  const months = group(entries, e => jalaliMonth(e.workDate)).sort((a, b) => b.name.localeCompare(a.name)).map(m => ({ month: m.name, label: monthLabel(m.name), minutes: m.minutes }));
+  return {
+    company: { id: company.id, name: company.name, monthlyCapHours: company.monthlyCapHours },
+    month: key, monthLabel: monthLabel(key),
+    totalMinutes: entries.reduce((a, e) => a + e.minutes, 0), monthMinutes, capMinutes,
+    overCap: capMinutes !== null && monthMinutes > capMinutes,
+    byPerson: group(inMonth, e => e.person), byProject: group(inMonth, e => e.projectName), months,
+  };
+}
+
+/** Minutes logged this Jalali month per company id (for company lists). */
+export async function monthMinutesByCompany(month = currentMonth()) {
+  const entries = await listTimeEntries();
+  const map: Record<number, number> = {};
+  for (const e of entries) if (e.companyId && jalaliMonth(e.workDate) === month) map[e.companyId] = (map[e.companyId] ?? 0) + e.minutes;
+  return map;
+}
+
+/* ---------- client users and email login ---------- */
+
+export async function listClientUsers(companyId: number) {
+  return db.select().from(clientUsers).where(eq(clientUsers.companyId, companyId)).orderBy(asc(clientUsers.id));
+}
+export async function inviteClientUser(companyId: number, emailInput: unknown, name: unknown) {
+  const email = text(emailInput).toLowerCase();
+  if (!EMAIL.test(email)) throw new CrmError("ایمیل نامعتبر است.");
+  await one(db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  const [row] = await db.insert(clientUsers).values({ companyId, email, name: text(name) }).onConflictDoNothing().returning();
+  if (!row) throw new CrmError("این ایمیل از قبل برای این شرکت ثبت شده است.");
+  return row;
+}
+
+const TOKEN_TTL_MS = 15 * 60_000;
+const MAX_LINKS_PER_HOUR = 5;
+
+/** Creates a one-time login token for a known client email; null (silently) when unknown or rate-limited. */
+export async function createLoginToken(emailInput: unknown) {
+  const email = text(emailInput).toLowerCase();
+  if (!EMAIL.test(email)) return null;
+  const [user] = await db.select().from(clientUsers).where(eq(clientUsers.email, email)).orderBy(asc(clientUsers.id)).limit(1);
+  if (!user) return null;
+  const ids = (await db.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.email, email))).map(r => r.id);
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(loginTokens)
+    .where(and(inArray(loginTokens.clientUserId, ids), gte(loginTokens.createdAt, new Date(Date.now() - 3_600_000))));
+  if (n >= MAX_LINKS_PER_HOUR) return null;
+  const token = randomBytes(32).toString("base64url");
+  await db.insert(loginTokens).values({ tokenHash: sha(token), clientUserId: user.id, expiresAt: new Date(Date.now() + TOKEN_TTL_MS) });
+  return { token, user };
+}
+
+/** Marks the token used (atomically) and returns the client user, or null when invalid, expired or already used. */
+export async function consumeLoginToken(token: string) {
+  const [row] = await db.update(loginTokens).set({ usedAt: new Date() })
+    .where(and(eq(loginTokens.tokenHash, sha(token)), isNull(loginTokens.usedAt), gte(loginTokens.expiresAt, new Date())))
+    .returning({ clientUserId: loginTokens.clientUserId });
+  if (!row) return null;
+  const [user] = await db.update(clientUsers).set({ lastLoginAt: new Date() }).where(eq(clientUsers.id, row.clientUserId)).returning();
+  return user ?? null;
+}
+
+/** Companies a client email may open. */
+export async function clientCompanies(email: string) {
+  return db.select({ companyId: companies.id, name: companies.name }).from(clientUsers)
+    .innerJoin(companies, eq(clientUsers.companyId, companies.id)).where(eq(clientUsers.email, email.toLowerCase())).orderBy(asc(companies.name));
+}
+async function clientUser(email: string, companyId: number) {
+  return one(db.select().from(clientUsers).where(and(eq(clientUsers.email, email.toLowerCase()), eq(clientUsers.companyId, companyId))), "به این شرکت دسترسی ندارید.");
+}
+
+/* ---------- report (shared by the client portal and the owner) ---------- */
+
+async function approvalFor(companyId: number, month: string, currentMinutes: number) {
+  const [a] = await db.select().from(reportApprovals).where(and(eq(reportApprovals.companyId, companyId), eq(reportApprovals.month, month))).orderBy(desc(reportApprovals.approvedAt)).limit(1);
+  if (!a) return null;
+  return { by: a.approverName || a.approverEmail, email: a.approverEmail, at: a.approvedAt, approvedMinutes: a.approvedMinutes, changedSince: a.approvedMinutes !== currentMinutes };
+}
+
+export async function listReportComments(companyId: number, month?: string) {
+  const rows = await db.select().from(reportComments).where(eq(reportComments.companyId, companyId)).orderBy(asc(reportComments.createdAt));
+  return rows.filter(c => !month || c.month === month || c.taskId !== null);
+}
+
+export async function getReportStatus(companyId: number, month: string) {
+  const summary = await getTimeSummary(companyId, month);
+  return { month, monthLabel: monthLabel(month), monthMinutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, month, summary.monthMinutes) };
+}
+
+async function sharedTasks(companyId: number) {
+  const rows = await db.select({ task: followups, projectName: projects.name }).from(followups)
+    .innerJoin(projects, eq(followups.projectId, projects.id))
+    .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true)))
+    .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
+  // Only the fields a client may see.
+  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null }));
+}
+
+/** Everything a client may see for a company. Never returns notes, contacts, amounts or non-shared tasks. */
+export async function getClientReport(email: string, companyId: number, month?: string) {
+  const user = await clientUser(email, companyId);
+  const summary = await getTimeSummary(companyId, month);
+  const entries = (await listTimeEntries({ companyId, month: summary.month }))
+    .map(e => ({ id: e.id, workDate: e.workDate, person: e.person, projectName: e.projectName, minutes: e.minutes, description: e.description }));
+  const [tasks, comments, approval] = await Promise.all([sharedTasks(companyId), listReportComments(companyId, summary.month), approvalFor(companyId, summary.month, summary.monthMinutes)]);
+  return { viewer: { name: user.name, email: user.email }, ...summary, entries, tasks, comments: comments.map(c => ({ id: c.id, month: c.month, entryId: c.entryId, taskId: c.taskId, authorKind: c.authorKind, authorName: c.authorName, body: c.body, createdAt: c.createdAt })), approval };
+}
+
+export async function approveMonth(email: string, companyId: number, month: string) {
+  const user = await clientUser(email, companyId);
+  if (!/^\d{4}-\d{2}$/.test(month)) throw new CrmError("ماه نامعتبر است.");
+  const summary = await getTimeSummary(companyId, month);
+  if (!summary.monthMinutes) throw new CrmError("در این ماه ساعتی برای تایید ثبت نشده است.");
+  const [row] = await db.insert(reportApprovals).values({ companyId, month, clientUserId: user.id, approverName: user.name, approverEmail: user.email, approvedMinutes: summary.monthMinutes }).returning();
+  return { ...row, companyName: summary.company.name, monthLabel: summary.monthLabel };
+}
+
+type CommentInput = { month?: string; entryId?: number; taskId?: number; body: unknown };
+async function checkTarget(companyId: number, c: CommentInput) {
+  if (c.entryId) {
+    const entries = await listTimeEntries({ companyId });
+    if (!entries.some(e => e.id === c.entryId)) throw new CrmError("ورودی پیدا نشد.");
+  }
+  if (c.taskId) {
+    const tasks = await sharedTasks(companyId);
+    if (!tasks.some(t => t.id === c.taskId)) throw new CrmError("کار پیدا نشد.");
+  }
+}
+async function insertComment(companyId: number, c: CommentInput, author: { kind: "client" | "owner"; name: string; clientUserId?: number }) {
+  const body = text(c.body);
+  if (!body) throw new CrmError("متن کامنت خالی است.");
+  if (body.length > 2000) throw new CrmError("کامنت حداکثر ۲۰۰۰ کاراکتر باشد.");
+  await checkTarget(companyId, c);
+  return one(db.insert(reportComments).values({ companyId, month: c.month || currentMonth(), entryId: c.entryId || null, taskId: c.taskId || null, authorKind: author.kind, authorName: author.name, clientUserId: author.clientUserId ?? null, body }).returning(), "ثبت کامنت ممکن نشد.");
+}
+export async function addClientComment(email: string, companyId: number, c: CommentInput) {
+  const user = await clientUser(email, companyId);
+  const row = await insertComment(companyId, c, { kind: "client", name: user.name || user.email, clientUserId: user.id });
+  const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, companyId));
+  return { ...row, companyName: company?.name ?? "" };
+}
+export async function addOwnerComment(companyId: number, c: CommentInput & { authorName?: string }) {
+  await one(db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  return insertComment(companyId, c, { kind: "owner", name: text(c.authorName) || OWNER_NAME });
+}
+
+/** A client ticks off (or reopens) a task that is theirs and shared with them. */
+export async function clientToggleTask(email: string, taskId: number, isDone: boolean) {
+  const [row] = await db.select({ task: followups, companyId: projects.companyId }).from(followups).innerJoin(projects, eq(followups.projectId, projects.id)).where(eq(followups.id, taskId));
+  if (!row || !row.companyId) throw new CrmError("کار پیدا نشد.");
+  const user = await clientUser(email, row.companyId);
+  if (row.task.ownerSide !== "client" || !row.task.sharedWithClient) throw new CrmError("این کار برعهده‌ی شما نیست.");
+  await db.update(followups).set({ isDone, doneByClientUserId: isDone ? user.id : null }).where(eq(followups.id, taskId));
+  return { id: taskId, title: row.task.title, isDone, by: user.name || user.email, companyId: row.companyId };
+}
+
+/* ---------- weekly report ---------- */
+
+export async function buildWeeklyReport(companyId: number, weekStart?: string) {
+  const company = await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  const week = weekRange(weekStart || todayISO());
+  const entries = await listTimeEntries({ companyId, from: week.start, to: week.end });
+  const totalMinutes = entries.reduce((a, e) => a + e.minutes, 0);
+
+  const projectsWork = group(entries, e => e.projectName).map(p => {
+    const mine = entries.filter(e => e.projectName === p.name);
+    const seen = new Set<string>();
+    const items = mine.map(e => e.description.trim()).filter(d => d && !seen.has(d) && seen.add(d));
+    return { name: p.name, minutes: p.minutes, items: items.slice(0, 8), moreItems: Math.max(0, items.length - 8) };
+  });
+
+  const summary = await getTimeSummary(companyId, jalaliMonth(week.end));
+  const tasks = await sharedTasks(companyId);
+  const nextWeekEnd = weekRange(new Date(new Date(week.end + "T12:00:00").getTime() + 4 * 86_400_000).toISOString().slice(0, 10)).end;
+  const [lastSent] = await db.select().from(reportEmails).where(and(eq(reportEmails.companyId, companyId), eq(reportEmails.weekStart, week.start))).orderBy(desc(reportEmails.sentAt)).limit(1);
+  return {
+    company: { id: company.id, name: company.name },
+    week, entries, totalMinutes,
+    byPerson: group(entries, e => e.person), projects: projectsWork,
+    month: { key: summary.month, label: summary.monthLabel, minutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, summary.month, summary.monthMinutes) },
+    clientTasksOpen: tasks.filter(t => t.ownerSide === "client" && !t.isDone),
+    teamTasksNext: tasks.filter(t => t.ownerSide === "team" && !t.isDone && (!t.dueDate || t.dueDate <= nextWeekEnd)),
+    alreadySentAt: lastSent?.sentAt ?? null,
+  };
+}
+export type WeeklyReport = Awaited<ReturnType<typeof buildWeeklyReport>>;
+
+export async function recordReportEmail(companyId: number, week: { start: string; end: string }, recipients: string[], totalMinutes: number, note: string) {
+  await db.insert(reportEmails).values({ companyId, weekStart: week.start, weekEnd: week.end, recipients: recipients.join(", "), totalMinutes, note });
+}
+export async function lastReportEmail(companyId: number) {
+  const [row] = await db.select().from(reportEmails).where(eq(reportEmails.companyId, companyId)).orderBy(desc(reportEmails.sentAt)).limit(1);
+  return row ?? null;
+}
+
+/* ---------- admin data for the web app ---------- */
+
+export async function getPortalAdminData() {
+  const [entries, users, comments, approvals, emails] = await Promise.all([
+    listTimeEntries(),
+    db.select().from(clientUsers).orderBy(asc(clientUsers.id)),
+    db.select().from(reportComments).orderBy(asc(reportComments.createdAt)),
+    db.select().from(reportApprovals).orderBy(desc(reportApprovals.approvedAt)),
+    db.select().from(reportEmails).orderBy(desc(reportEmails.sentAt)),
+  ]);
+  return { timeEntries: entries, clientUsers: users, reportComments: comments, reportApprovals: approvals, reportEmails: emails };
+}

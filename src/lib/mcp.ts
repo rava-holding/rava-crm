@@ -1,7 +1,9 @@
 import { createMcpHandler } from "mcp-handler";
 import { z } from "zod";
 import * as crm from "@/lib/crm";
-import { toJalaliISO } from "@/lib/dates";
+import * as portal from "@/lib/portal";
+import * as weekly from "@/lib/weekly";
+import { currentMonth, formatHours, toHours, toJalaliISO } from "@/lib/dates";
 import { guessMime, readContent, toDataUrl } from "@/lib/file-content";
 import { BRAND } from "@/lib/brand";
 
@@ -15,7 +17,7 @@ function withJalali(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     out[key] = withJalali(v);
-    if ((key === "dueDate" || key === "createdAt") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
+    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
   }
   return out;
 }
@@ -43,6 +45,8 @@ const companyRef = {
   companyName: z.string().optional().describe("Company name; reuses the company with this exact name or creates it"),
 };
 const legacyClient = { client: z.string().optional().describe("Deprecated alias of companyName") };
+const monthArg = z.string().regex(/^\d{4}-\d{2}$/).describe('Jalali month "YYYY-MM", e.g. "1405-08" (آبان ۱۴۰۵). Defaults to the current month.');
+const outward = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
 
@@ -54,9 +58,17 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Start with crm_overview for "what's on my plate" questions. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
+- Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; weekly report: preview_weekly_report first, then send_weekly_report only after the user confirms (it emails the client).
+- Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it.
+- Clients sign in with their email (invite_client_user). Approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - There are no delete tools; tell the user to delete from the web app if needed.`;
 
 export const mcpHandler = createMcpHandler(server => {
+  const taskFields = {
+    ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = our task (default), client = a task the client must do"),
+    assignee: z.string().optional().describe("Who is responsible (a team member or a client contact)"),
+    sharedWithClient: z.boolean().optional().describe("Show this task to the client in their portal and weekly email. Default false. Only set true when the user explicitly asks."),
+  };
   server.registerTool("crm_overview", {
     title: "CRM overview",
     description: "Dashboard summary: project counts by status, and open follow-ups that are overdue, due today, or due in the next 7 days.",
@@ -101,22 +113,22 @@ export const mcpHandler = createMcpHandler(server => {
     title: "List companies",
     description: "List client companies with how many projects, contacts and open follow-ups each has. Optional search over name, industry and notes.",
     inputSchema: z.object({ search: z.string().optional() }), annotations: readOnly,
-  }, ({ search }) => run(() => crm.listCompanies(search)));
+  }, ({ search }) => run(async () => { const [list, hours] = await Promise.all([crm.listCompanies(search), portal.monthMinutesByCompany()]); return list.map(c => ({ ...c, hoursThisMonth: toHours(hours[c.id] ?? 0) })); }));
 
   server.registerTool("get_company", {
     title: "Get company",
     description: "Everything about one client company: its projects, contacts, open follow-ups across all its projects and recent activity.",
     inputSchema: z.object({ companyId: id }), annotations: readOnly,
-  }, ({ companyId }) => run(() => crm.getCompany(companyId)));
+  }, ({ companyId }) => run(async () => { const [company, time, users] = await Promise.all([crm.getCompany(companyId), portal.getTimeSummary(companyId), portal.listClientUsers(companyId)]); return { ...company, hoursThisMonth: toHours(time.monthMinutes), hoursTotal: toHours(time.totalMinutes), monthlyCapHours: time.company.monthlyCapHours, clientUsers: users.map(u => ({ id: u.id, name: u.name, email: u.email })) }; }));
 
   server.registerTool("create_company", {
     title: "Create company", description: "Add a client company. Check list_companies first; names are unique.",
-    inputSchema: z.object({ name: z.string().min(1), ...companyFields }), annotations: write,
+    inputSchema: z.object({ name: z.string().min(1), ...companyFields, monthlyCapHours: z.number().int().min(1).max(744).nullable().optional().describe("Monthly hour cap of the support contract; null removes it") }), annotations: write,
   }, args => run(() => crm.createCompany(args)));
 
   server.registerTool("update_company", {
     title: "Update company", description: "Update some fields of a company (only the fields you pass are changed). Renaming also updates its projects and contacts.",
-    inputSchema: z.object({ companyId: id, name: z.string().optional(), ...companyFields }), annotations: write,
+    inputSchema: z.object({ companyId: id, name: z.string().optional(), ...companyFields, monthlyCapHours: z.number().int().min(1).max(744).nullable().optional().describe("Monthly hour cap; null removes it") }), annotations: write,
   }, ({ companyId, ...args }) => run(() => crm.updateCompany(companyId, args)));
 
   server.registerTool("search_contacts", {
@@ -148,17 +160,17 @@ export const mcpHandler = createMcpHandler(server => {
   server.registerTool("list_followups", {
     title: "List follow-ups",
     description: "List follow-ups (to-dos). scope: open (default), overdue, today, upcoming (next 7 days), done, all. Optionally only for one project.",
-    inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all"]).optional(), projectId: id.optional() }), annotations: readOnly,
-  }, ({ scope, projectId }) => run(() => crm.listFollowups(scope, projectId)));
+    inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all"]).optional(), projectId: id.optional(), ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = our tasks, client = tasks waiting on the client") }), annotations: readOnly,
+  }, ({ scope, projectId, ownerSide }) => run(() => crm.listFollowups(scope, projectId, ownerSide)));
 
   server.registerTool("create_followup", {
     title: "Create follow-up", description: "Create a follow-up (next step / to-do) for a project.",
-    inputSchema: z.object({ projectId: id, title: z.string().min(1), dueDate: dateArg.optional(), priority: z.enum(crm.PRIORITIES).optional() }), annotations: write,
+    inputSchema: z.object({ projectId: id, title: z.string().min(1), dueDate: dateArg.optional(), priority: z.enum(crm.PRIORITIES).optional(), ...taskFields }), annotations: write,
   }, args => run(() => crm.createFollowup(args)));
 
   server.registerTool("update_followup", {
     title: "Update follow-up", description: "Change a follow-up's title, due date, priority, or mark it done/undone (isDone).",
-    inputSchema: z.object({ followupId: id, title: z.string().optional(), dueDate: dateArg.optional(), priority: z.enum(crm.PRIORITIES).optional(), isDone: z.boolean().optional() }), annotations: write,
+    inputSchema: z.object({ followupId: id, title: z.string().optional(), dueDate: dateArg.optional(), priority: z.enum(crm.PRIORITIES).optional(), isDone: z.boolean().optional(), ...taskFields }), annotations: write,
   }, ({ followupId, ...args }) => run(() => crm.updateFollowup(followupId, args)));
   server.registerTool("list_files", {
     title: "List files",
@@ -197,4 +209,61 @@ export const mcpHandler = createMcpHandler(server => {
     if (!dataUrl) throw new crm.CrmError("محتوای base64 نامعتبر است.");
     return crm.createFile({ projectId, name, mime: type, dataUrl, category });
   }));
-}, { serverInfo: { name: "peygir-crm", version: "1.2.0" }, instructions });
+
+  // ---- time tracking and the client portal ----
+  server.registerTool("log_time", {
+    title: "Log time",
+    description: "Log hours worked on a project (by you or a team member). The client sees these entries (date, person, hours, description) in their portal and weekly report, so write the description for the client. hours accepts 1.5, \"1:30\" or \"90m\".",
+    inputSchema: z.object({ projectId: id, person: z.string().min(1).describe("Who did the work, e.g. امید"), hours: z.union([z.number().positive().max(24), z.string()]), date: dateArg.optional().describe("Defaults to today"), description: z.string().optional() }), annotations: write,
+  }, ({ date, ...args }) => run(() => portal.addTimeEntry({ ...args, workDate: date })));
+
+  server.registerTool("update_time_entry", {
+    title: "Update time entry", description: "Change a time entry (person, hours, date or description). Only the fields you pass change. Deleting is done in the web app.",
+    inputSchema: z.object({ entryId: id, projectId: id.optional(), person: z.string().optional(), hours: z.union([z.number().positive().max(24), z.string()]).optional(), date: dateArg.optional(), description: z.string().optional() }), annotations: write,
+  }, ({ entryId, date, ...args }) => run(() => portal.updateTimeEntry(entryId, { ...args, ...(date !== undefined ? { workDate: date } : {}) })));
+
+  server.registerTool("list_time_entries", {
+    title: "List time entries", description: "List logged time, newest first, optionally for one company, project or person, and/or one Jalali month.",
+    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), person: z.string().optional(), month: monthArg.optional() }), annotations: readOnly,
+  }, ({ companyId, projectId, person, month }) => run(async () => (await portal.listTimeEntries({ companyId, projectId, person, month })).map(e => ({ ...e, hours: toHours(e.minutes) }))));
+
+  server.registerTool("get_time_summary", {
+    title: "Get time summary", description: "Hours for a company in a Jalali month: total, per person, per project, versus the monthly cap, and the list of months.",
+    inputSchema: z.object({ companyId: id, month: monthArg.optional() }), annotations: readOnly,
+  }, ({ companyId, month }) => run(async () => { const t = await portal.getTimeSummary(companyId, month); const h = (m: number) => toHours(m); return { company: t.company, month: t.month, monthLabel: t.monthLabel, monthHours: h(t.monthMinutes), totalHours: h(t.totalMinutes), capHours: t.capMinutes ? h(t.capMinutes) : null, overCap: t.overCap, byPerson: t.byPerson.map(p => ({ person: p.name, hours: h(p.minutes) })), byProject: t.byProject.map(p => ({ project: p.name, hours: h(p.minutes) })), months: t.months.map(m => ({ month: m.month, label: m.label, hours: h(m.minutes) })) }; }));
+
+  server.registerTool("invite_client_user", {
+    title: "Invite client user", description: "Give a client contact access to their company's report portal. They sign in with their email (a one-time link is emailed to them) and can see hours and shared tasks, approve months and comment. Revoking access is done in the web app.",
+    inputSchema: z.object({ companyId: id, email: z.string().email(), name: z.string().optional() }), annotations: write,
+  }, ({ companyId, email, name }) => run(() => portal.inviteClientUser(companyId, email, name)));
+
+  server.registerTool("list_client_users", {
+    title: "List client users", description: "Client contacts who can sign in to a company's portal, with their last login.",
+    inputSchema: z.object({ companyId: id }), annotations: readOnly,
+  }, ({ companyId }) => run(() => portal.listClientUsers(companyId)));
+
+  server.registerTool("get_report_status", {
+    title: "Get report approval status", description: "Whether the client approved a month's hours, who approved, and whether hours changed after the approval.",
+    inputSchema: z.object({ companyId: id, month: monthArg.optional() }), annotations: readOnly,
+  }, ({ companyId, month }) => run(() => portal.getReportStatus(companyId, month || currentMonth())));
+
+  server.registerTool("list_report_comments", {
+    title: "List report comments", description: "Comments between you and the client on a company's reports, hours and shared tasks.",
+    inputSchema: z.object({ companyId: id, month: monthArg.optional() }), annotations: readOnly,
+  }, ({ companyId, month }) => run(() => portal.listReportComments(companyId, month)));
+
+  server.registerTool("reply_to_report_comment", {
+    title: "Reply to the client", description: "Post a comment from you in the client's report thread (the client sees it). Optionally attach it to a time entry or a shared task.",
+    inputSchema: z.object({ companyId: id, body: z.string().min(1), month: monthArg.optional(), entryId: id.optional(), taskId: id.optional() }), annotations: outward,
+  }, ({ companyId, body, month, entryId, taskId }) => run(() => portal.addOwnerComment(companyId, { body, month: month || currentMonth(), entryId, taskId })));
+
+  server.registerTool("preview_weekly_report", {
+    title: "Preview weekly report", description: "Build the weekly report for a company without sending anything: hours this week, per person and project, the auto-generated summary, open client tasks, and whether it was already sent. weekStart is any date in the week (Iranian week, Saturday to Friday); defaults to the current week.",
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional() }), annotations: readOnly,
+  }, ({ companyId, weekStart }) => run(async () => { const r = await portal.buildWeeklyReport(companyId, weekStart || undefined); return { company: r.company, week: r.week, totalHours: toHours(r.totalMinutes), totalFormatted: formatHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), summary: weekly.weeklySummaryText(r), clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt }; }));
+
+  server.registerTool("send_weekly_report", {
+    title: "Send weekly report to the client", description: "EMAILS the weekly report (summary, link to the portal and a PDF with all details) to the company's client users. This sends a real email to the client: always run preview_weekly_report first, show the user the summary and recipients, and send only after they confirm. Fails if it was already sent for that week unless force is true.",
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), note: z.string().optional().describe("Personal note shown at the top of the email"), copyToOwner: z.boolean().optional(), force: z.boolean().optional().describe("Resend even if already sent for this week") }), annotations: outward,
+  }, ({ companyId, weekStart, note, copyToOwner, force }) => run(() => weekly.sendWeeklyReport({ companyId, weekStart: weekStart || undefined, note, copyToOwner, force })));
+}, { serverInfo: { name: "peygir-crm", version: "1.3.0" }, instructions });

@@ -73,3 +73,51 @@ export function normalizeDate(input: unknown): string | null {
   const obj = new DateObject({ calendar: persian, year: y, month: mo, day: d });
   return obj.convert(gregorian).format("YYYY-MM-DD");
 }
+
+/* ---------- Jalali months, weeks and durations (time tracking) ---------- */
+
+export const JALALI_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
+
+/** Jalali month key "1405-08" for a Gregorian "YYYY-MM-DD". */
+export const jalaliMonth = (date: string) => toJalaliISO(date).slice(0, 7);
+
+/** "آبان ۱۴۰۵" for a key like "1405-08". */
+export function monthLabel(key: string) {
+  const [y, m] = key.split("-").map(Number);
+  return y && m ? `${JALALI_MONTHS[m - 1]} ${y.toLocaleString("fa-IR", { useGrouping: false })}` : key;
+}
+
+export const currentMonth = () => jalaliMonth(todayISO());
+
+/** Iranian week: Saturday → Friday. Returns Gregorian ISO dates of the week containing `date`. */
+export function weekRange(date: string) {
+  const d = toDate(date);
+  const sinceSaturday = (d.getDay() + 1) % 7; // Sat=0 … Fri=6
+  const start = new Date(d); start.setDate(d.getDate() - sinceSaturday);
+  const end = new Date(start); end.setDate(start.getDate() + 6);
+  const iso = (x: Date) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+  return { start: iso(start), end: iso(end) };
+}
+
+const toLatin = (s: string) => s.replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).replace(/[٫,]/g, ".");
+
+/** "1.5", "۱٫۵", "1:30", "90m", "2h" → whole minutes. Returns null if it cannot be read. */
+export function parseDuration(input: unknown): number | null {
+  if (typeof input === "number") return Number.isFinite(input) ? Math.round(input * 60) : null;
+  if (typeof input !== "string" || !input.trim()) return null;
+  const s = toLatin(input.trim().toLowerCase());
+  let m: RegExpMatchArray | null;
+  if ((m = s.match(/^(\d+):(\d{1,2})$/))) return Number(m[1]) * 60 + Number(m[2]);
+  if ((m = s.match(/^(\d+(?:\.\d+)?)\s*m(?:in)?$/))) return Math.round(Number(m[1]));
+  if ((m = s.match(/^(\d+(?:\.\d+)?)\s*h?$/))) return Math.round(Number(m[1]) * 60);
+  return null;
+}
+
+/** 90 → "۱:۳۰", 120 → "۲:۰۰" (hours:minutes, Persian digits). */
+export function formatHours(minutes: number) {
+  const h = Math.floor(minutes / 60), m = minutes % 60;
+  return `${h.toLocaleString("fa-IR")}:${m.toLocaleString("fa-IR", { minimumIntegerDigits: 2 })}`;
+}
+
+/** 90 → 1.5 (for charts and API consumers). */
+export const toHours = (minutes: number) => Math.round((minutes / 60) * 100) / 100;

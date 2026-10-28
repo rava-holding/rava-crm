@@ -47,3 +47,26 @@ export function checkMcpToken(token: string | null | undefined) {
   const expected = process.env.MCP_TOKEN;
   return !!expected && expected.length >= 24 && !!token && safeEqual(token, expected);
 }
+
+/* ---------- client portal session (separate cookie; never grants access to the admin app) ---------- */
+
+export const CLIENT_COOKIE = "crm_client";
+export const CLIENT_SESSION_DAYS = 30;
+
+export async function createClientSession(email: string) {
+  const expires = Date.now() + CLIENT_SESSION_DAYS * 86_400_000;
+  // Dots are escaped too: "." separates the cookie parts.
+  const body = `${expires}.${encodeURIComponent(email.toLowerCase()).replace(/\./g, "%2E")}`;
+  return `${body}.${await hmac(`client:${body}`)}`;
+}
+
+/** Returns the client's email when the cookie is valid, otherwise null. */
+export async function verifyClientSession(token: string | undefined) {
+  if (!token) return null;
+  const parts = token.split(".");
+  if (parts.length !== 3) return null;
+  const [expires, rawEmail, sig] = parts;
+  if (Number(expires) < Date.now()) return null;
+  if (!safeEqual(sig, await hmac(`client:${expires}.${rawEmail}`))) return null;
+  try { return decodeURIComponent(rawEmail); } catch { return null; }
+}
