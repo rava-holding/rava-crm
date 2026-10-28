@@ -91,6 +91,8 @@ export const clientUsers = pgTable("client_users", {
   name: text("name").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   lastLoginAt: timestamp("last_login_at"),
+  // The main recipient of weekly reports (To:); the others are CC. One per company.
+  isPrimary: boolean("is_primary").notNull().default(false),
 }, t => [uniqueIndex("client_users_email_company").on(t.email, t.companyId)]);
 
 export const loginTokens = pgTable("login_tokens", {

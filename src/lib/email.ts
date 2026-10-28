@@ -4,7 +4,7 @@ import { BRAND } from "@/lib/brand";
 // Outgoing email. SMTP settings come from env (Gmail app password); the sender is one small function so it is easy to swap.
 
 export type Attachment = { filename: string; content: Buffer; contentType?: string };
-type Mail = { to: string | string[]; subject: string; html: string; text?: string; replyTo?: string; bcc?: string | string[]; attachments?: Attachment[] };
+type Mail = { to: string | string[]; cc?: string | string[]; subject: string; html: string; text?: string; replyTo?: string; bcc?: string | string[]; attachments?: Attachment[] };
 
 export const mailConfigured = () => !!(process.env.SMTP_USER && process.env.SMTP_PASS);
 export const appUrl = () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
@@ -25,7 +25,7 @@ function getTransport() {
 export async function sendMail(mail: Mail) {
   await getTransport().sendMail({
     from: process.env.SMTP_FROM || `${BRAND.name} <${process.env.SMTP_USER}>`,
-    to: mail.to, bcc: mail.bcc, subject: mail.subject, html: mail.html,
+    to: mail.to, cc: mail.cc, bcc: mail.bcc, subject: mail.subject, html: mail.html,
     text: mail.text ?? mail.html.replace(/<style[\s\S]*?<\/style>/g, "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(),
     replyTo: mail.replyTo ?? ownerEmail(), attachments: mail.attachments,
   });

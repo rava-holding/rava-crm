@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, Clock3, Copy, Mail, MessageSquare, Plus, Trash2, UserPlus } from "lucide-react";
+import { BadgeCheck, Clock3, Copy, Mail, MessageSquare, Plus, Star, Trash2, UserPlus } from "lucide-react";
 import type { ClientUser, ReportApproval, ReportComment, ReportEmail, TimeEntry } from "@/components/portal-types";
 import { currentMonth, formatDate, formatHours, jalaliMonth, monthLabel } from "@/lib/dates";
 
@@ -9,12 +9,12 @@ type Props = {
   company: { id: number; name: string; monthlyCapHours: number | null };
   entries: TimeEntry[]; users: ClientUser[]; comments: ReportComment[]; approvals: ReportApproval[]; emails: ReportEmail[];
   mailConfigured: boolean; taskTitle: (id: number) => string;
-  onAddTime: () => void; onWeekly: () => void; onInvite: () => void; onRemoveUser: (u: ClientUser) => void;
+  onAddTime: () => void; onWeekly: () => void; onInvite: () => void; onRemoveUser: (u: ClientUser) => void; onSetPrimary: (u: ClientUser) => void;
   onReply: (body: string, month: string) => Promise<boolean>; onCopied: (msg: string) => void;
 };
 
 /** Hours, client access, approvals and comments for one company (company page). */
-export function CompanyPortalPanel({ company, entries, users, comments, approvals, emails, mailConfigured, taskTitle, onAddTime, onWeekly, onInvite, onRemoveUser, onReply, onCopied }: Props) {
+export function CompanyPortalPanel({ company, entries, users, comments, approvals, emails, mailConfigured, taskTitle, onAddTime, onWeekly, onInvite, onRemoveUser, onSetPrimary, onReply, onCopied }: Props) {
   const [reply, setReply] = useState("");
   const mine = entries.filter(e => e.companyId === company.id);
   const now = currentMonth();
@@ -43,7 +43,7 @@ export function CompanyPortalPanel({ company, entries, users, comments, approval
       </div></section>
 
     <section className="panel detail-panel"><div className="panel-head"><div><h2>دسترسی کارفرما</h2><p>با ایمیل و لینک یک‌بارمصرف وارد می‌شوند</p></div><button className="icon-button bordered" title="افزودن کاربر" onClick={onInvite}><UserPlus size={18} /></button></div>
-      {users.length ? users.map(u => <div className="pp-user" key={u.id}><div><strong>{u.name || u.email}</strong><span dir="ltr">{u.email}</span><span>{u.lastLoginAt ? `آخرین ورود: ${formatDate(u.lastLoginAt, true)}` : "هنوز وارد نشده"}</span></div><button className="icon-button tiny danger-on-hover" title="لغو دسترسی" onClick={() => onRemoveUser(u)}><Trash2 size={15} /></button></div>)
+      {users.length ? users.map(u => <div className="pp-user" key={u.id}><div><strong>{u.name || u.email}{u.isPrimary && <span className="pp-chip ok pp-primary"><Star size={12} /> گیرنده‌ی اصلی</span>}</strong><span dir="ltr">{u.email}</span><span>{u.lastLoginAt ? `آخرین ورود: ${formatDate(u.lastLoginAt, true)}` : "هنوز وارد نشده"}</span></div><div className="pp-actions">{!u.isPrimary && users.length > 1 && <button className="icon-button tiny" title="گیرنده‌ی اصلی گزارش هفتگی شود (بقیه CC)" onClick={() => onSetPrimary(u)}><Star size={15} /></button>}<button className="icon-button tiny danger-on-hover" title="لغو دسترسی" onClick={() => onRemoveUser(u)}><Trash2 size={15} /></button></div></div>)
         : <div className="empty-state"><div className="empty-icon"><UserPlus size={23} /></div><strong>کاربری اضافه نشده</strong><p>ایمیل کارفرما را اضافه کنید تا بتواند گزارش را ببیند.</p></div>}
       <div className="pp-actions" style={{ marginTop: 12 }}><button className="button-secondary" onClick={onInvite}><Plus size={16} /> کاربر جدید</button><button className="button-secondary" onClick={async () => { try { await navigator.clipboard.writeText(loginUrl); onCopied("لینک ورود کپی شد"); } catch {} }}><Copy size={16} /> کپی لینک ورود کارفرما</button></div>
       {!mailConfigured && <p className="weekly-warn" style={{ marginTop: 10 }}>ارسال ایمیل روی این سرور تنظیم نشده؛ لینک ورود نمی‌رسد.</p>}

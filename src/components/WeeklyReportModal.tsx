@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight, FileText, Mail, X } from "lucide-react";
+import { Select } from "@/components/Select";
 import type { ClientUser } from "@/components/portal-types";
 import { digits, formatDate, formatHours } from "@/lib/dates";
 
@@ -13,7 +14,8 @@ const shift = (iso: string, days: number) => { const d = new Date(`${iso}T12:00:
 export function WeeklyReportModal({ companyId, companyName, users, mailConfigured, onClose, onSent }: { companyId: number; companyName: string; users: ClientUser[]; mailConfigured: boolean; onClose: () => void; onSent: (message: string) => void }) {
   const [weekStart, setWeekStart] = useState<string | undefined>();
   const [preview, setPreview] = useState<Preview | null>(null);
-  const [picked, setPicked] = useState<string[]>(users.map(u => u.email));
+  const [to, setTo] = useState<string>((users.find(u => u.isPrimary) ?? users[0])?.email ?? "");
+  const [cc, setCc] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [copy, setCopy] = useState(true);
   const [force, setForce] = useState(false);
@@ -34,7 +36,7 @@ export function WeeklyReportModal({ companyId, companyName, users, mailConfigure
   async function send(reviewOnly = false) {
     setBusy(true); setError("");
     try {
-      const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "report.send", payload: { companyId, weekStart: preview?.week.start, note, recipients: picked, copyToOwner: copy, force, onlyToOwner: reviewOnly } }) });
+      const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "report.send", payload: { companyId, weekStart: preview?.week.start, note, to, cc: cc.filter(e => e !== to), copyToOwner: copy, force, onlyToOwner: reviewOnly } }) });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "ارسال ممکن نشد");
       onSent(json.reviewOnly ? `نسخه‌ی بررسی برای خودتان ارسال شد${json.pdf ? "" : " (بدون PDF)"}` : `گزارش برای ${json.recipients.length.toLocaleString("fa-IR")} نفر ارسال شد${json.pdf ? "" : " (بدون PDF)"}`);
@@ -55,8 +57,9 @@ export function WeeklyReportModal({ companyId, companyName, users, mailConfigure
         <div className="pp-line"><span>مجموع ساعت هفته</span><b>{formatHours(preview.totalMinutes)}</b></div>
         <div><div className="field"><span>خلاصه‌ی خودکار (در ایمیل می‌رود)</span></div><div className="weekly-pre">{preview.summary}</div></div>
         <label className="field"><span>یادداشت شما (اختیاری، بالای ایمیل می‌آید)</span><textarea rows={2} placeholder="مثلاً: این هفته تمرکز روی ... بود." value={note} onChange={e => setNote(e.target.value)} /></label>
-        <div className="field"><span>گیرندگان</span>{users.map(u => <label className="weekly-check" key={u.id}><input type="checkbox" checked={picked.includes(u.email)} onChange={e => setPicked(p => e.target.checked ? [...p, u.email] : p.filter(x => x !== u.email))} />{u.name || u.email} <small dir="ltr">{u.email}</small></label>)}
-          <label className="weekly-check"><input type="checkbox" checked={copy} onChange={e => setCopy(e.target.checked)} />یک نسخه برای خودم هم بفرست</label></div>
+        <div className="field"><span>گیرنده‌ی اصلی (To)</span><Select value={to} onChange={v => { setTo(v); setCc(c => c.filter(e => e !== v)); }} placeholder="انتخاب گیرنده" options={users.map(u => ({ value: u.email, label: `${u.name || u.email} — ${u.email}${u.isPrimary ? " (اصلی)" : ""}` }))} /></div>
+        {users.length > 1 && <div className="field"><span>رونوشت (CC) — اختیاری</span>{users.filter(u => u.email !== to).map(u => <label className="weekly-check" key={u.id}><input type="checkbox" checked={cc.includes(u.email)} onChange={e => setCc(p => e.target.checked ? [...p, u.email] : p.filter(x => x !== u.email))} />{u.name || u.email} <small dir="ltr">{u.email}</small></label>)}</div>}
+        <label className="weekly-check"><input type="checkbox" checked={copy} onChange={e => setCopy(e.target.checked)} />یک نسخه (مخفی) برای خودم هم بفرست</label>
         {preview.clientTasksOpen.length > 0 && <div className="pp-line"><span>کارهای منتظر کارفرما در ایمیل می‌آید</span><b>{digits(preview.clientTasksOpen.length)}</b></div>}
         {preview.month.overCap && <div className="weekly-warn">ساعت {preview.month.label} از سقف گذشته؛ در ایمیل «نیازمند تایید» نوشته می‌شود.</div>}
         {preview.alreadySentAt && <label className="weekly-warn weekly-check"><input type="checkbox" checked={force} onChange={e => setForce(e.target.checked)} />برای این هفته قبلاً در {formatDate(preview.alreadySentAt, true)} ارسال شده؛ دوباره بفرستم.</label>}
@@ -65,7 +68,7 @@ export function WeeklyReportModal({ companyId, companyName, users, mailConfigure
       <div className="modal-actions">
         {preview && <a className="button-secondary" href={`/api/report?companyId=${companyId}&weekStart=${preview.week.start}&pdf=1`} target="_blank" rel="noreferrer"><FileText size={16} /> پیش‌نمایش PDF</a>}
         <button className="button-secondary" disabled={busy || !preview || !mailConfigured} onClick={() => send(true)}><Mail size={16} /> فقط برای خودم</button>
-        <button className="button-primary" disabled={busy || !preview || !picked.length || !mailConfigured || needsForce} onClick={() => send(false)}><Mail size={17} /> {busy ? "در حال ارسال..." : "ارسال به کارفرما"}</button>
+        <button className="button-primary" disabled={busy || !preview || !to || !mailConfigured || needsForce} onClick={() => send(false)}><Mail size={17} /> {busy ? "در حال ارسال..." : "ارسال به کارفرما"}</button>
       </div>
     </div>
   </div></div>;

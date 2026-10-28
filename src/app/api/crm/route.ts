@@ -30,8 +30,10 @@ export async function POST(request: NextRequest) {
     if (action === "time.create") await portal.addTimeEntry(payload);
     else if (action === "time.update") await portal.updateTimeEntry(id, payload);
     else if (action === "clientUser.create") await portal.inviteClientUser(Number(payload.companyId) || 0, payload.email, payload.name);
+    else if (action === "clientUser.primary") await portal.setPrimaryClientUser(Number(payload.companyId) || 0, id);
+    else if (action === "clientUser.delete") await portal.deleteClientUser(id);
     else if (action === "comment.reply") await portal.addOwnerComment(Number(payload.companyId) || 0, { month: String(payload.month || ""), entryId: Number(payload.entryId) || undefined, taskId: Number(payload.taskId) || undefined, body: payload.body });
-    else if (action === "report.send") { const r = await weekly.sendWeeklyReport({ companyId: Number(payload.companyId) || 0, weekStart: payload.weekStart, note: payload.note, recipients: Array.isArray(payload.recipients) ? payload.recipients : undefined, copyToOwner: payload.copyToOwner !== false, force: Boolean(payload.force), onlyToOwner: Boolean(payload.onlyToOwner) }); return NextResponse.json({ success: true, ...r }); }
+    else if (action === "report.send") { const r = await weekly.sendWeeklyReport({ companyId: Number(payload.companyId) || 0, weekStart: payload.weekStart, note: payload.note, to: payload.to ? String(payload.to) : undefined, cc: Array.isArray(payload.cc) ? payload.cc.map(String) : undefined, copyToOwner: payload.copyToOwner !== false, force: Boolean(payload.force), onlyToOwner: Boolean(payload.onlyToOwner) }); return NextResponse.json({ success: true, ...r }); }
     else if (action === "company.create") await crm.createCompany(payload);
     else if (action === "company.update") await crm.updateCompany(id, payload);
     else if (action === "project.create") await crm.createProject(payload);

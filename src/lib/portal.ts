@@ -92,15 +92,32 @@ export async function monthMinutesByCompany(month = currentMonth()) {
 /* ---------- client users and email login ---------- */
 
 export async function listClientUsers(companyId: number) {
-  return db.select().from(clientUsers).where(eq(clientUsers.companyId, companyId)).orderBy(asc(clientUsers.id));
+  return db.select().from(clientUsers).where(eq(clientUsers.companyId, companyId)).orderBy(desc(clientUsers.isPrimary), asc(clientUsers.id));
 }
 export async function inviteClientUser(companyId: number, emailInput: unknown, name: unknown) {
   const email = text(emailInput).toLowerCase();
   if (!EMAIL.test(email)) throw new CrmError("ایمیل نامعتبر است.");
   await one(db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
-  const [row] = await db.insert(clientUsers).values({ companyId, email, name: text(name) }).onConflictDoNothing().returning();
+  const hasPrimary = (await db.select({ id: clientUsers.id }).from(clientUsers).where(and(eq(clientUsers.companyId, companyId), eq(clientUsers.isPrimary, true))).limit(1)).length > 0;
+  const [row] = await db.insert(clientUsers).values({ companyId, email, name: text(name), isPrimary: !hasPrimary }).onConflictDoNothing().returning();
   if (!row) throw new CrmError("این ایمیل از قبل برای این شرکت ثبت شده است.");
   return row;
+}
+
+/** Makes one client user the company's main recipient (To:); everyone else stays CC. */
+export async function setPrimaryClientUser(companyId: number, userId: number) {
+  await one(db.select({ id: clientUsers.id }).from(clientUsers).where(and(eq(clientUsers.id, userId), eq(clientUsers.companyId, companyId))), "کاربر پیدا نشد.");
+  await db.update(clientUsers).set({ isPrimary: false }).where(eq(clientUsers.companyId, companyId));
+  return one(db.update(clientUsers).set({ isPrimary: true }).where(eq(clientUsers.id, userId)).returning(), "کاربر پیدا نشد.");
+}
+
+/** Removes a client user's access; if they were the main recipient, the next user takes over. */
+export async function deleteClientUser(userId: number) {
+  const [user] = await db.delete(clientUsers).where(eq(clientUsers.id, userId)).returning();
+  if (user?.isPrimary) {
+    const [next] = await db.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.companyId, user.companyId)).orderBy(asc(clientUsers.id)).limit(1);
+    if (next) await db.update(clientUsers).set({ isPrimary: true }).where(eq(clientUsers.id, next.id));
+  }
 }
 
 const TOKEN_TTL_MS = 15 * 60_000;

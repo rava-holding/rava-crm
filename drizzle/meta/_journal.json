@@ -22,6 +22,13 @@
       "when": 1793184600462,
       "tag": "0002_time_and_client_portal",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1793186720328,
+      "tag": "0003_client_primary_recipient",
+      "breakpoints": true
     }
   ]
 }
