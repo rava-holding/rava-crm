@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import localFont from "next/font/local";
 import { BRAND } from "@/lib/brand";
 import { themeScript } from "@/lib/theme";
+import { ThemeSync } from "@/components/ThemeSync";
 import "./globals.css";
 
 const vazirmatn = localFont({
@@ -25,6 +26,6 @@ export const viewport: Viewport = {
 export default function RootLayout({ children }: { children: ReactNode }) {
   return <html lang="fa" dir="rtl" className={vazirmatn.variable} suppressHydrationWarning>
     <head><script dangerouslySetInnerHTML={{ __html: themeScript }} /></head>
-    <body>{children}</body>
+    <body><ThemeSync />{children}</body>
   </html>;
 }
