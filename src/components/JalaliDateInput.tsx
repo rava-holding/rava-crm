@@ -23,7 +23,7 @@ export function JalaliDateInput({ value, onChange, withShortcuts = false }: { va
         inputClass="date-input-field" containerClassName="date-input-container" className="crm-calendar"
         editable={false}
       />
-      {value && <button type="button" className="date-clear" title="پاک کردن تاریخ" onClick={() => onChange("")}><X size={14} /></button>}
+      {value && <button type="button" className="date-clear" data-tip="پاک کردن تاریخ" onClick={() => onChange("")}><X size={14} /></button>}
     </div>
     {withShortcuts && <div className="date-shortcuts">{shortcuts.map(s => {
       const iso = addDaysISO(s.days);

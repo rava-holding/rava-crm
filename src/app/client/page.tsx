@@ -16,7 +16,7 @@ export default async function ClientHome() {
   if (list.length === 1) redirect(`/client/${list[0].companyId}`);
   return <main className="login-shell">
     <div className="login-card">
-      <div className="login-brand"><span className="brand-mark"><Logo size={24} /></span><div><strong>{BRAND.name}</strong><span>{email}</span></div></div>
+      <div className="login-brand"><span className="brand-mark"><Logo /></span><div><strong>{BRAND.name}</strong><span>{email}</span></div></div>
       {list.length ? <div className="cp-company-list">{list.map(c => <Link key={c.companyId} href={`/client/${c.companyId}`} className="cp-company-link"><Building2 size={18} />{c.name}</Link>)}</div> : <p className="login-hint">دسترسی‌ای برای این ایمیل ثبت نشده است.</p>}
       <form method="post" action="/api/client/logout"><button type="submit" className="button-secondary">خروج</button></form>
     </div>

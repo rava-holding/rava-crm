@@ -1,5 +1,6 @@
 "use client";
 
+import { Loader } from "@/components/Loader";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { BadgeCheck, CalendarDays, Check, CheckCircle2, ClipboardList, Clock3, LogOut, MessageSquare, Printer, TriangleAlert } from "lucide-react";
 import { Logo } from "@/components/Logo";
@@ -55,7 +56,7 @@ export function ClientPortal({ companyId }: { companyId: number }) {
   }
 
   if (error && !data) return <main className="login-shell"><div className="login-card"><div className="login-error">{error}</div><form method="post" action="/api/client/logout"><button className="button-secondary" type="submit">خروج</button></form></div></main>;
-  if (!data) return <main className="login-shell"><div className="loading-state"><div className="spinner" />در حال آماده‌سازی گزارش...</div></main>;
+  if (!data) return <main className="login-shell"><div className="loading-state"><Loader />در حال آماده‌سازی گزارش...</div></main>;
 
   const monthOptions = data.months.some(m => m.month === data.month) ? data.months : [{ month: data.month, label: data.monthLabel, minutes: 0 }, ...data.months];
   const pct = data.capMinutes ? Math.min(100, Math.round((data.monthMinutes / data.capMinutes) * 100)) : 0;
@@ -69,11 +70,11 @@ export function ClientPortal({ companyId }: { companyId: number }) {
       <div><button type="button" className="button-secondary" onClick={() => { setOpen(null); setDraft(""); }}>انصراف</button><button type="submit" className="button-primary" disabled={busy}>ثبت</button></div>
     </form>}
   </div>;
-  const commentBtn = (key: string) => <button type="button" className="icon-button tiny" title="کامنت" onClick={() => { setOpen(open === key ? null : key); setDraft(""); }}><MessageSquare size={15} />{commentsFor(key).length > 0 && <small className="cp-count">{digits(commentsFor(key).length)}</small>}</button>;
+  const commentBtn = (key: string) => <button type="button" className="icon-button tiny" data-tip="کامنت" onClick={() => { setOpen(open === key ? null : key); setDraft(""); }}><MessageSquare size={15} />{commentsFor(key).length > 0 && <small className="cp-count">{digits(commentsFor(key).length)}</small>}</button>;
 
   return <div className="cp-shell">
     <header className="cp-top"><div className="brand"><div className="brand-mark"><Logo /></div><div><div className="brand-name">{data.company.name}</div><div className="brand-sub">گزارش کار · {BRAND.name}</div></div></div>
-      <div className="cp-top-actions"><span className="cp-viewer">{data.viewer.name || data.viewer.email}</span><button className="icon-button bordered" title="چاپ / ذخیره PDF" onClick={() => window.print()}><Printer size={17} /></button><ThemeToggle /><form method="post" action="/api/client/logout"><button className="icon-button bordered" type="submit" title="خروج"><LogOut size={17} /></button></form></div></header>
+      <div className="cp-top-actions"><span className="cp-viewer">{data.viewer.name || data.viewer.email}</span><button className="icon-button bordered" data-tip="چاپ / ذخیره PDF" onClick={() => window.print()}><Printer size={17} /></button><ThemeToggle /><form method="post" action="/api/client/logout"><button className="icon-button bordered" type="submit" data-tip="خروج"><LogOut size={17} /></button></form></div></header>
     <main className="cp-main">
       {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}>×</button></div>}
       <div className="cp-tabs"><button className={tab === "hours" ? "filter-active" : ""} onClick={() => setTab("hours")}><Clock3 size={16} /> ساعت‌ها</button><button className={tab === "tasks" ? "filter-active" : ""} onClick={() => setTab("tasks")}><ClipboardList size={16} /> کارها{myTasks.some(t => !t.isDone) && <small className="cp-dot" />}</button></div>
@@ -102,7 +103,7 @@ export function ClientPortal({ companyId }: { companyId: number }) {
         <section className="panel detail-panel"><div className="panel-head"><div><h2>کامنت درباره‌ی این ماه</h2><p>سوال یا توضیح شما برای تیم</p></div><button className="button-soft" onClick={() => { setOpen("month"); setDraft(""); }}><MessageSquare size={16} /> کامنت جدید</button></div>{thread("month")}</section>
       </> : <>
         <section className="panel detail-panel"><div className="panel-head"><div><h2>کارهای شما</h2><p>مواردی که از شما منتظریم. بعد از انجام، تیک بزنید.</p></div></div>
-          {myTasks.length ? myTasks.map(t => <div className="cp-task" key={t.id}><button className={`task-check ${t.isDone ? "checked" : ""}`} disabled={busy} title={t.isDone ? "باز کردن" : "انجام شد"} onClick={() => act({ action: "task.toggle", taskId: t.id, isDone: !t.isDone }, t.isDone ? "کار باز شد" : "ثبت شد: انجام شد")}>{t.isDone && <Check size={13} strokeWidth={3} />}</button><div><div className={`task-name ${t.isDone ? "struck" : ""}`}>{t.title}</div><div className="cp-task-meta">{t.projectName}{t.assignee ? ` · ${t.assignee}` : ""}{t.dueDate && !t.isDone ? ` · ${relativeLabel(t.dueDate)}` : ""}{t.isDone && t.doneByClient ? " · توسط شما انجام شد" : ""}</div></div>{commentBtn(`t${t.id}`)}<div className="cp-task-thread">{(open === `t${t.id}` || commentsFor(`t${t.id}`).length > 0) && thread(`t${t.id}`)}</div></div>) : <div className="empty-state"><strong>کاری از شما در انتظار نیست</strong></div>}
+          {myTasks.length ? myTasks.map(t => <div className="cp-task" key={t.id}><button className={`task-check ${t.isDone ? "checked" : ""}`} disabled={busy} data-tip={t.isDone ? "باز کردن" : "انجام شد"} onClick={() => act({ action: "task.toggle", taskId: t.id, isDone: !t.isDone }, t.isDone ? "کار باز شد" : "ثبت شد: انجام شد")}>{t.isDone && <Check size={13} strokeWidth={3} />}</button><div><div className={`task-name ${t.isDone ? "struck" : ""}`}>{t.title}</div><div className="cp-task-meta">{t.projectName}{t.assignee ? ` · ${t.assignee}` : ""}{t.dueDate && !t.isDone ? ` · ${relativeLabel(t.dueDate)}` : ""}{t.isDone && t.doneByClient ? " · توسط شما انجام شد" : ""}</div></div>{commentBtn(`t${t.id}`)}<div className="cp-task-thread">{(open === `t${t.id}` || commentsFor(`t${t.id}`).length > 0) && thread(`t${t.id}`)}</div></div>) : <div className="empty-state"><strong>کاری از شما در انتظار نیست</strong></div>}
         </section>
         <section className="panel detail-panel"><div className="panel-head"><div><h2>کارهای ما</h2><p>آنچه تیم روی آن کار می‌کند</p></div></div>
           {teamTasks.length ? teamTasks.map(t => <div className="cp-task" key={t.id}><span className={`cp-state ${t.isDone ? "done" : ""}`}>{t.isDone ? <Check size={13} strokeWidth={3} /> : null}</span><div><div className={`task-name ${t.isDone ? "struck" : ""}`}>{t.title}</div><div className="cp-task-meta">{t.projectName}{t.assignee ? ` · ${t.assignee}` : ""}{t.dueDate && !t.isDone ? ` · ${relativeLabel(t.dueDate)}` : ""}</div></div>{commentBtn(`t${t.id}`)}<div className="cp-task-thread">{(open === `t${t.id}` || commentsFor(`t${t.id}`).length > 0) && thread(`t${t.id}`)}</div></div>) : <div className="empty-state"><strong>موردی برای نمایش نیست</strong></div>}

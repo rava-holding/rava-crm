@@ -1,7 +1,5 @@
-// Rava CRM: an open loop (follow-up that keeps going) closing on a check mark.
-export function Logo({ size = 22 }: { size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-    <path d="M20 9.2A8.5 8.5 0 1 1 15.6 4.3" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" />
-    <path d="M8.2 12.2l2.7 2.7 8.6-8.6" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>;
+// Rava CRM mark from brand/rava (synced, never redrawn). Fills its container; ≤32px uses the compact cut.
+export function Logo({ size = 40 }: { size?: number }) {
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={size <= 32 ? "/brand/mark-compact.svg" : "/brand/mark.svg"} width={size} height={size} alt="Rava CRM" style={{ display: "block", width: "100%", height: "100%" }} />;
 }

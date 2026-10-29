@@ -1,4 +1,5 @@
 import { appUrl, button, esc, layout, mailConfigured, ownerEmail, sendMail, type Attachment } from "@/lib/email";
+import { C } from "@/lib/brand";
 import { buildReport, listClientUsers, recordReportEmail, type Report, type ReportOptions } from "@/lib/portal";
 import { CrmError } from "@/lib/crm";
 import { formatDate, formatHours, relativeLabel } from "@/lib/dates";
@@ -30,22 +31,22 @@ export const weeklySummaryText = reportSummaryText;
 
 export function reportHtml(r: Report, note: string, summary: string) {
   const link = `${appUrl()}/client/${r.company.id}`;
-  const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)}: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? ' — <b style="color:#c2413b">از سقف گذشته و نیازمند تایید شماست</b>' : ""}</p>` : "";
+  const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)}: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? ' — <b style="color:${C.danger}">از سقف گذشته و نیازمند تایید شماست</b>' : ""}</p>` : "";
   const hours = hasHours(r) ? `<p style="font-size:16px;margin:12px 0 6px">مجموع ساعت: <b>${formatHours(r.totalMinutes)}</b></p>
 ${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${cap}
-${r.byMonth.length > 1 ? `<p style="margin:6px 0;color:#6f7d82">${r.byMonth.map(m => `${esc(m.label)}: ${formatHours(m.minutes)}`).join(" · ")}</p>` : ""}
-${r.projects.map(p => `<div style="margin:14px 0 4px"><b>${esc(p.name)}</b> <span style="color:#6f7d82">(${formatHours(p.minutes)} ساعت)</span></div><ul style="margin:0;padding:0 20px 0 0">${p.items.map(i => `<li>${esc(i)}</li>`).join("")}${p.moreItems ? `<li style="color:#6f7d82">و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل پیوست)</li>` : ""}</ul>`).join("")}` : "";
-  const acts = r.activities.included.length ? `<h3 style="margin:22px 0 6px;font-size:15px">گزارش فعالیت‌ها</h3>${r.activities.included.map(a => { const ex = noteExcerpt(a.content); return `<div style="margin:10px 0;padding:10px 14px;background:#f3f5f6;border-radius:10px"><b>${esc(a.title)}</b> <span style="color:#6f7d82;font-size:12px">${esc(formatDate(a.date, true))}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(ex.text)}</div>${ex.truncated ? '<div style="color:#6f7d82;font-size:12.5px;margin-top:4px">ادامه‌ی گزارش در فایل PDF پیوست است.</div>' : ""}</div>`; }).join("")}` : "";
+${r.byMonth.length > 1 ? `<p style="margin:6px 0;color:${C["text-muted"]}">${r.byMonth.map(m => `${esc(m.label)}: ${formatHours(m.minutes)}`).join(" · ")}</p>` : ""}
+${r.projects.map(p => `<div style="margin:14px 0 4px"><b>${esc(p.name)}</b> <span style="color:${C["text-muted"]}">(${formatHours(p.minutes)} ساعت)</span></div><ul style="margin:0;padding:0 20px 0 0">${p.items.map(i => `<li>${esc(i)}</li>`).join("")}${p.moreItems ? `<li style="color:${C["text-muted"]}">و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل پیوست)</li>` : ""}</ul>`).join("")}` : "";
+  const acts = r.activities.included.length ? `<h3 style="margin:22px 0 6px;font-size:15px">گزارش فعالیت‌ها</h3>${r.activities.included.map(a => { const ex = noteExcerpt(a.content); return `<div style="margin:10px 0;padding:10px 14px;background:${C.bg};border-radius:10px"><b>${esc(a.title)}</b> <span style="color:${C["text-muted"]};font-size:12px">${esc(formatDate(a.date, true))}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(ex.text)}</div>${ex.truncated ? '<div style="color:${C["text-muted"]};font-size:12.5px;margin-top:4px">ادامه‌ی گزارش در فایل PDF پیوست است.</div>' : ""}</div>`; }).join("")}` : "";
   const done = r.completedTasks.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای انجام‌شده</h3><ul style="margin:0;padding:0 20px 0 0">${r.completedTasks.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
-  const waiting = r.clientTasksOpen.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای منتظر شما</h3><ul style="margin:0;padding:0 20px 0 0">${r.clientTasksOpen.map(t => `<li>${esc(t.title)}${t.dueDate ? ` <span style="color:#6f7d82">(${esc(relativeLabel(t.dueDate))})</span>` : ""}</li>`).join("")}</ul>` : "";
+  const waiting = r.clientTasksOpen.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای منتظر شما</h3><ul style="margin:0;padding:0 20px 0 0">${r.clientTasksOpen.map(t => `<li>${esc(t.title)}${t.dueDate ? ` <span style="color:${C["text-muted"]}">(${esc(relativeLabel(t.dueDate))})</span>` : ""}</li>`).join("")}</ul>` : "";
   const next = r.teamTasksNext.length ? `<h3 style="margin:22px 0 4px;font-size:15px">کارهای پیش‌رو از سمت ما</h3><ul style="margin:0;padding:0 20px 0 0">${r.teamTasksNext.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
   const empty = !hasHours(r) && !r.activities.included.length && !r.completedTasks.length ? `<p>${esc(summary)}</p>` : "";
   return layout(`${r.period.title} — ${r.company.name}`, `
-<p style="margin:0 0 4px;color:#6f7d82">${esc(r.period.label)}</p>
-${note ? `<p style="white-space:pre-wrap;background:#f3f5f6;border-radius:10px;padding:10px 14px;margin:12px 0">${esc(note)}</p>` : ""}
+<p style="margin:0 0 4px;color:${C["text-muted"]}">${esc(r.period.label)}</p>
+${note ? `<p style="white-space:pre-wrap;background:${C.bg};border-radius:10px;padding:10px 14px;margin:12px 0">${esc(note)}</p>` : ""}
 ${hours}${acts}${done}${waiting}${next}${empty}
 ${button(link, "مشاهده گزارش آنلاین")}
-<p style="font-size:12.5px;color:#6f7d82;margin:0">جزئیات کامل در فایل PDF پیوست است. برای دیدن گزارش آنلاین، تایید ساعت‌ها یا کامنت گذاشتن، با ایمیل خود وارد شوید.</p>`);
+<p style="font-size:12.5px;color:${C["text-muted"]};margin:0">جزئیات کامل در فایل PDF پیوست است. برای دیدن گزارش آنلاین، تایید ساعت‌ها یا کامنت گذاشتن، با ایمیل خود وارد شوید.</p>`);
 }
 export const weeklyHtml = reportHtml;
 

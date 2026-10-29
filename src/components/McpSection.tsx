@@ -1,10 +1,11 @@
 "use client";
 
+import { Loader } from "@/components/Loader";
 import { useEffect, useState } from "react";
-import { Bot, Check, CircleCheck, Copy, Eye, EyeOff, LoaderCircle, MessageSquareText, PlugZap, ShieldAlert, Terminal, TriangleAlert } from "lucide-react";
+import { Bot, Check, CircleCheck, Copy, Eye, EyeOff, MessageSquareText, PlugZap, ShieldAlert, Terminal, TriangleAlert } from "lucide-react";
 import { BRAND } from "@/lib/brand";
 
-const SERVER_NAME = "peygir";
+const SERVER_NAME = "rava-crm";
 
 async function copyText(text: string) {
   try { await navigator.clipboard.writeText(text); return true; } catch {}
@@ -55,7 +56,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
     return () => { alive = false; };
   }, []);
 
-  if (token === null) return <div className="loading-state"><div className="spinner" />در حال آماده‌سازی...</div>;
+  if (token === null) return <div className="loading-state"><Loader />در حال آماده‌سازی...</div>;
   if (!token) return <div className="error-banner"><span>MCP_TOKEN روی سرور تنظیم نشده است.</span></div>;
 
   const url = `${origin}/api/mcp/${token}`;
@@ -97,7 +98,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
 
   return <>
     <div className="page-heading"><div><div className="eyebrow">اتصال هوش مصنوعی</div><h1>MCP</h1><p>با این اتصال، Claude یا ChatGPT پروژه‌ها، مخاطبین و پیگیری‌ها را می‌خوانند و ثبت می‌کنند.</p></div>
-      <button className="button-secondary" onClick={runTest} disabled={test.state === "running"}>{test.state === "running" ? <LoaderCircle size={16} className="spin" /> : <PlugZap size={16} />} تست اتصال</button>
+      <button className="button-secondary" onClick={runTest} disabled={test.state === "running"}>{test.state === "running" ? <Loader size={20} /> : <PlugZap size={16} />} تست اتصال</button>
     </div>
     {test.state === "ok" && <div className="notice notice-success"><CircleCheck size={17} />{test.text}</div>}
     {test.state === "fail" && <div className="error-banner"><span>{test.text}</span></div>}
@@ -110,7 +111,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
 
     <section className="panel mcp-panel">
       <div className="mcp-panel-head"><div className="mcp-icon"><PlugZap size={20} /></div><div><h2>آدرس اتصال</h2><p>برای Claude.ai و ChatGPT همین آدرس کافی است.</p></div>
-        <button type="button" className="icon-button bordered" title={reveal ? "پنهان کردن" : "نمایش"} onClick={() => setReveal(v => !v)}>{reveal ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
+        <button type="button" className="icon-button bordered" data-tip={reveal ? "پنهان کردن" : "نمایش"} onClick={() => setReveal(v => !v)}>{reveal ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
       <CodeBlock text={url} mask={reveal ? url : masked} onCopied={onCopied} />
       <div className="mcp-warning"><ShieldAlert size={15} />هر کسی این آدرس را داشته باشد به CRM دسترسی دارد (بدون امکان حذف). آن را جایی منتشر نکن.</div>
     </section>

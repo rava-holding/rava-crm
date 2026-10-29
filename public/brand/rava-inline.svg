@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="rava-carve-loop rava-inline rava-pulse" width="100" height="100" viewBox="0 0 100 100" role="img" aria-label="rava"><style><![CDATA[/* Rava logo motion v0.1.1 — generated. فقط ease-out؛ با prefers-reduced-motion ثابت می‌شود. */
+:root { --ease-brand: cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* ورود (اسپلش): ظرف ← تراش ر ← نشستن نقطه با موج. کلاس .rava-entry روی خود svg */
+.rava-entry .rava-block { transform-box: fill-box; transform-origin: center; animation: rava-block .35s var(--ease-brand) both; }
+.rava-entry .rava-carve { stroke-dasharray: 100; animation: rava-carve .45s .35s var(--ease-brand) both; }
+.rava-entry .rava-dot { transform-box: fill-box; transform-origin: center; animation: rava-punch .2s .92s var(--ease-brand) both; }
+.rava-entry .rava-ring { transform-box: fill-box; transform-origin: center; opacity: 0; animation: rava-ring .55s .92s var(--ease-brand) both; }
+
+/* تپش (چشمک): نقطه ۱ ← ۱٫۴۵ ← ۱ و در اوج روشن‌تر؛ بدون شفافیت تا روی زمینهٔ تیره قهوه‌ای نشود */
+.rava-pulse .rava-dot { transform-box: fill-box; transform-origin: center; animation: rava-pulse 2.2s var(--ease-brand) infinite; }
+
+/* تراش پیوسته: ر تراشیده می‌شود، می‌ماند، از سرِ شروع پر می‌شود */
+.rava-carve-loop .rava-carve { stroke-dasharray: 100; animation: rava-carve-loop 3.2s ease-in-out infinite; }
+.rava-carve-loop.rava-inline .rava-carve { animation-duration: 1.6s; }
+
+/* نوار پیشرفت نامعین — راست‌به‌چپ (RTL) */
+.rava-progress { height: 2px; border-radius: 2px; overflow: hidden; background: color-mix(in srgb, currentColor 15%, transparent); }
+.rava-progress > i { display: block; height: 100%; background: var(--brand-coral, #F07A5F); animation: rava-bar 1.8s ease-in-out infinite; }
+[dir="ltr"] .rava-progress > i { animation-name: rava-bar-ltr; }
+
+@keyframes rava-block { from { transform: scale(.8); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+@keyframes rava-carve { from { stroke-dashoffset: 100; } to { stroke-dashoffset: 0; } }
+@keyframes rava-punch { from { transform: scale(0); } to { transform: scale(1); } }
+@keyframes rava-ring { 0% { transform: scale(1); opacity: .9; } 100% { transform: scale(2.8); opacity: 0; } }
+@keyframes rava-pulse { 0%, 100% { transform: scale(1); fill: #F07A5F; } 50% { transform: scale(1.45); fill: #F6A893; } }
+@keyframes rava-carve-loop { 0% { stroke-dashoffset: 100; } 55%, 75% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: -100; } }
+@keyframes rava-bar { 0% { transform: scaleX(0); transform-origin: right; } 50% { transform: scaleX(1); transform-origin: right; } 51% { transform: scaleX(1); transform-origin: left; } 100% { transform: scaleX(0); transform-origin: left; } }
+@keyframes rava-bar-ltr { 0% { transform: scaleX(0); transform-origin: left; } 50% { transform: scaleX(1); transform-origin: left; } 51% { transform: scaleX(1); transform-origin: right; } 100% { transform: scaleX(0); transform-origin: right; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .rava-entry *, .rava-pulse *, .rava-carve-loop *, .rava-progress > i { animation: none !important; }
+}
+]]></style><mask id="m-inline" maskUnits="userSpaceOnUse" x="0" y="0" width="100" height="100"><rect width="100" height="100" fill="#000"/><rect x="4" y="4" width="92" height="92" rx="26" fill="#fff"/><path class="rava-carve" pathLength="100" d="M74 24 C74 48 66 64 50 72 C42 76 34 77 27 77" fill="none" stroke="#000" stroke-width="13" stroke-linecap="round"/></mask><g class="rava-block"><rect width="100" height="100" fill="#0B2E2A" mask="url(#m-inline)"/></g><circle class="rava-dot" cx="30" cy="32" r="7.5" fill="#F07A5F"/></svg>

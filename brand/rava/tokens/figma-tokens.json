@@ -1,0 +1,456 @@
+{
+  "global": {
+    "khalij": {
+      "50": {
+        "value": "#EEF8F5",
+        "type": "color"
+      },
+      "100": {
+        "value": "#D5EFE8",
+        "type": "color"
+      },
+      "200": {
+        "value": "#A9DED1",
+        "type": "color"
+      },
+      "300": {
+        "value": "#74C7B5",
+        "type": "color"
+      },
+      "400": {
+        "value": "#3FAE98",
+        "type": "color"
+      },
+      "500": {
+        "value": "#189483",
+        "type": "color"
+      },
+      "600": {
+        "value": "#0B7A6B",
+        "type": "color"
+      },
+      "700": {
+        "value": "#08665A",
+        "type": "color"
+      },
+      "800": {
+        "value": "#0A5249",
+        "type": "color"
+      },
+      "900": {
+        "value": "#0B2E2A",
+        "type": "color"
+      },
+      "950": {
+        "value": "#071C19",
+        "type": "color"
+      }
+    },
+    "coral": {
+      "50": {
+        "value": "#FEF1ED",
+        "type": "color"
+      },
+      "100": {
+        "value": "#FDE7E1",
+        "type": "color"
+      },
+      "200": {
+        "value": "#FAC9BC",
+        "type": "color"
+      },
+      "300": {
+        "value": "#F6A893",
+        "type": "color"
+      },
+      "400": {
+        "value": "#F58C74",
+        "type": "color"
+      },
+      "500": {
+        "value": "#F07A5F",
+        "type": "color"
+      },
+      "600": {
+        "value": "#D9604A",
+        "type": "color"
+      },
+      "700": {
+        "value": "#B04A38",
+        "type": "color"
+      },
+      "800": {
+        "value": "#8A3A2C",
+        "type": "color"
+      },
+      "900": {
+        "value": "#5E2820",
+        "type": "color"
+      },
+      "950": {
+        "value": "#3A1914",
+        "type": "color"
+      }
+    },
+    "neutral": {
+      "0": {
+        "value": "#FFFFFF",
+        "type": "color"
+      },
+      "50": {
+        "value": "#F4F7F6",
+        "type": "color"
+      },
+      "100": {
+        "value": "#E9EFED",
+        "type": "color"
+      },
+      "200": {
+        "value": "#DDE5E2",
+        "type": "color"
+      },
+      "300": {
+        "value": "#C2CFCB",
+        "type": "color"
+      },
+      "400": {
+        "value": "#98A9A4",
+        "type": "color"
+      },
+      "500": {
+        "value": "#5A6B66",
+        "type": "color"
+      },
+      "600": {
+        "value": "#45534F",
+        "type": "color"
+      },
+      "700": {
+        "value": "#26332F",
+        "type": "color"
+      },
+      "800": {
+        "value": "#18221F",
+        "type": "color"
+      },
+      "850": {
+        "value": "#141D1B",
+        "type": "color"
+      },
+      "900": {
+        "value": "#10201C",
+        "type": "color"
+      },
+      "950": {
+        "value": "#0D1513",
+        "type": "color"
+      }
+    },
+    "product": {
+      "rava": {
+        "value": "#0B2E2A",
+        "type": "color"
+      },
+      "hr": {
+        "value": "#0B7A6B",
+        "type": "color"
+      },
+      "crm": {
+        "value": "#2B5FC9",
+        "type": "color"
+      },
+      "talent": {
+        "value": "#6A4BC4",
+        "type": "color"
+      },
+      "performance": {
+        "value": "#0B6E99",
+        "type": "color"
+      }
+    }
+  },
+  "light": {
+    "brand-primary": {
+      "value": "#0B7A6B",
+      "type": "color"
+    },
+    "brand-primary-hover": {
+      "value": "#08665A",
+      "type": "color"
+    },
+    "on-brand": {
+      "value": "#FFFFFF",
+      "type": "color"
+    },
+    "brand-text": {
+      "value": "#0B7A6B",
+      "type": "color"
+    },
+    "brand-soft": {
+      "value": "#E3F4F0",
+      "type": "color"
+    },
+    "brand-ink": {
+      "value": "#0B2E2A",
+      "type": "color"
+    },
+    "brand-coral": {
+      "value": "#F07A5F",
+      "type": "color"
+    },
+    "bg": {
+      "value": "#F4F7F6",
+      "type": "color"
+    },
+    "surface": {
+      "value": "#FFFFFF",
+      "type": "color"
+    },
+    "surface-2": {
+      "value": "#F8FAF9",
+      "type": "color"
+    },
+    "border": {
+      "value": "#DDE5E2",
+      "type": "color"
+    },
+    "border-strong": {
+      "value": "#C2CFCB",
+      "type": "color"
+    },
+    "text": {
+      "value": "#10201C",
+      "type": "color"
+    },
+    "text-muted": {
+      "value": "#5A6B66",
+      "type": "color"
+    },
+    "focus": {
+      "value": "#0B7A6B",
+      "type": "color"
+    },
+    "tooltip-bg": {
+      "value": "#1C1C1E",
+      "type": "color"
+    },
+    "tooltip-text": {
+      "value": "#FFFFFF",
+      "type": "color"
+    },
+    "scrim": {
+      "value": "rgba(10, 20, 18, 0.45)",
+      "type": "color"
+    },
+    "chart-1": {
+      "value": "#0B7A6B",
+      "type": "color"
+    },
+    "chart-2": {
+      "value": "#F07A5F",
+      "type": "color"
+    },
+    "chart-3": {
+      "value": "#9FCFC4",
+      "type": "color"
+    },
+    "chart-axis": {
+      "value": "#5A6B66",
+      "type": "color"
+    },
+    "chart-grid": {
+      "value": "#DDE5E2",
+      "type": "color"
+    },
+    "success": {
+      "value": "#17703A",
+      "type": "color"
+    },
+    "success-bg": {
+      "value": "#E4F5E9",
+      "type": "color"
+    },
+    "success-border": {
+      "value": "#B9E2C6",
+      "type": "color"
+    },
+    "warning": {
+      "value": "#8A5A00",
+      "type": "color"
+    },
+    "warning-bg": {
+      "value": "#FFF4D6",
+      "type": "color"
+    },
+    "warning-border": {
+      "value": "#F5DC9A",
+      "type": "color"
+    },
+    "danger": {
+      "value": "#B42318",
+      "type": "color"
+    },
+    "danger-bg": {
+      "value": "#FDECEA",
+      "type": "color"
+    },
+    "danger-border": {
+      "value": "#F5C2BC",
+      "type": "color"
+    },
+    "info": {
+      "value": "#1D5FC2",
+      "type": "color"
+    },
+    "info-bg": {
+      "value": "#E7F0FD",
+      "type": "color"
+    },
+    "info-border": {
+      "value": "#BCD3F5",
+      "type": "color"
+    }
+  },
+  "dark": {
+    "brand-primary": {
+      "value": "#0B7A6B",
+      "type": "color"
+    },
+    "brand-primary-hover": {
+      "value": "#0E8A78",
+      "type": "color"
+    },
+    "on-brand": {
+      "value": "#FFFFFF",
+      "type": "color"
+    },
+    "brand-text": {
+      "value": "#5FD4BE",
+      "type": "color"
+    },
+    "brand-soft": {
+      "value": "#12302B",
+      "type": "color"
+    },
+    "brand-ink": {
+      "value": "#0A1F1C",
+      "type": "color"
+    },
+    "brand-coral": {
+      "value": "#F58C74",
+      "type": "color"
+    },
+    "bg": {
+      "value": "#0D1513",
+      "type": "color"
+    },
+    "surface": {
+      "value": "#141D1B",
+      "type": "color"
+    },
+    "surface-2": {
+      "value": "#18221F",
+      "type": "color"
+    },
+    "border": {
+      "value": "#26332F",
+      "type": "color"
+    },
+    "border-strong": {
+      "value": "#35443F",
+      "type": "color"
+    },
+    "text": {
+      "value": "#E3ECE9",
+      "type": "color"
+    },
+    "text-muted": {
+      "value": "#98A9A4",
+      "type": "color"
+    },
+    "focus": {
+      "value": "#5FD4BE",
+      "type": "color"
+    },
+    "tooltip-bg": {
+      "value": "#F2F2F2",
+      "type": "color"
+    },
+    "tooltip-text": {
+      "value": "#141414",
+      "type": "color"
+    },
+    "scrim": {
+      "value": "rgba(0, 0, 0, 0.6)",
+      "type": "color"
+    },
+    "chart-1": {
+      "value": "#2FB39E",
+      "type": "color"
+    },
+    "chart-2": {
+      "value": "#F58C74",
+      "type": "color"
+    },
+    "chart-3": {
+      "value": "#2E5A52",
+      "type": "color"
+    },
+    "chart-axis": {
+      "value": "#98A9A4",
+      "type": "color"
+    },
+    "chart-grid": {
+      "value": "#26332F",
+      "type": "color"
+    },
+    "success": {
+      "value": "#6FD39A",
+      "type": "color"
+    },
+    "success-bg": {
+      "value": "#12301F",
+      "type": "color"
+    },
+    "success-border": {
+      "value": "#1E4A31",
+      "type": "color"
+    },
+    "warning": {
+      "value": "#F2C46B",
+      "type": "color"
+    },
+    "warning-bg": {
+      "value": "#33270C",
+      "type": "color"
+    },
+    "warning-border": {
+      "value": "#57431A",
+      "type": "color"
+    },
+    "danger": {
+      "value": "#F49B92",
+      "type": "color"
+    },
+    "danger-bg": {
+      "value": "#3A1714",
+      "type": "color"
+    },
+    "danger-border": {
+      "value": "#5C2722",
+      "type": "color"
+    },
+    "info": {
+      "value": "#8DB8F5",
+      "type": "color"
+    },
+    "info-bg": {
+      "value": "#13243F",
+      "type": "color"
+    },
+    "info-border": {
+      "value": "#22406B",
+      "type": "color"
+    }
+  }
+}

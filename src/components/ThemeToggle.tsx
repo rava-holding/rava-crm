@@ -36,6 +36,6 @@ export function ThemeToggle() {
     return () => mq.removeEventListener("change", onChange);
   }, [pref]);
   const Icon = icons[pref];
-  return <button type="button" className="icon-button bordered" title={labels[pref]} aria-label={labels[pref]} onClick={() => setPref(next[pref])}><Icon size={17} /></button>;
+  return <button type="button" className="icon-button bordered" data-tip={labels[pref]} aria-label={labels[pref]} onClick={() => setPref(next[pref])}><Icon size={17} /></button>;
 }
 

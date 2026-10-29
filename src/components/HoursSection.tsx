@@ -39,7 +39,7 @@ export function HoursSection({ entries, companies, onAdd, onEdit, onDelete }: Pr
     <section className="panel detail-panel">
       {rows.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th><th /></tr></thead><tbody>
         {rows.map(e => <tr key={e.id}><td>{formatDate(e.workDate)}</td><td>{e.person}</td><td>{e.projectName}{e.companyName ? <small className="hours-company"> · {e.companyName}</small> : null}</td><td className="cp-num">{formatHours(e.minutes)}</td><td className="cp-desc">{e.description || "—"}</td>
-          <td className="hours-actions"><button className="icon-button tiny" title="ویرایش" onClick={() => onEdit(e)}><Pencil size={15} /></button><button className="icon-button tiny danger-on-hover" title="حذف" onClick={() => onDelete(e)}><Trash2 size={15} /></button></td></tr>)}
+          <td className="hours-actions"><button className="icon-button tiny" data-tip="ویرایش" onClick={() => onEdit(e)}><Pencil size={15} /></button><button className="icon-button tiny danger-on-hover" data-tip="حذف" onClick={() => onDelete(e)}><Trash2 size={15} /></button></td></tr>)}
       </tbody></table></div> : <div className="empty-state"><div className="empty-icon"><Clock3 size={23} /></div><strong>ساعتی ثبت نشده</strong><p>با «ثبت ساعت» اولین ورودی را اضافه کنید.</p></div>}
     </section>
   </>;

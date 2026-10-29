@@ -23,7 +23,7 @@ export const projects = pgTable("projects", {
   status: text("status").notNull().default("در حال انجام"),
   progress: integer("progress").notNull().default(0),
   dueDate: text("due_date").notNull().default(""),
-  color: text("color").notNull().default("#7465d8"),
+  color: text("color").notNull().default("#0B7A6B"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

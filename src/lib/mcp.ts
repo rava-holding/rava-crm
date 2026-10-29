@@ -303,4 +303,4 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Set the main report recipient", description: "Choose which client user is the main recipient (To:) of the weekly report email for a company. The other client users are CC'd only when you ask for it in send_weekly_report.",
     inputSchema: z.object({ companyId: id, userId: id }), annotations: write,
   }, ({ companyId, userId }) => run(() => portal.setPrimaryClientUser(companyId, userId)));
-}, { serverInfo: { name: "rava-crm", version: "1.4.0" }, instructions });
+}, { serverInfo: { name: "rava-crm", version: "1.5.0" }, instructions });

@@ -1,0 +1,1 @@
+ALTER TABLE "projects" ALTER COLUMN "color" SET DEFAULT '#0B7A6B';

@@ -36,6 +36,13 @@
       "when": 1793195618828,
       "tag": "0004_followup_completed_at",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1793301077482,
+      "tag": "0005_brand_project_color_default",
+      "breakpoints": true
     }
   ]
 }

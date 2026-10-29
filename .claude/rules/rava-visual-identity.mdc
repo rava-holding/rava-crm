@@ -1,0 +1,50 @@
+---
+description: Rava family visual identity («خلیج سبز» + نشان «برش») shared by every Rava product repo — tokens, logos, product colors, motion, fonts, RTL. Load for any UI, email, icon, chart or brand-asset change.
+alwaysApply: false
+---
+
+# هویت بصری راوا — قواعد مشترک همهٔ محصولات
+
+منبع واحد: ریپوی `rava-holding/rava-brand` (توکن، نشان، فونت، موشن، Brand Book). در هر محصول نسخهٔ پین‌شده در `brand/rava/` است (`brand.lock`). **هیچ فایل برند را در ریپوی محصول دستی ویرایش نکن**؛ تغییر = PR به `rava-brand` ← `scripts/build.py` ← `sync-to-product.sh`.
+
+## معماری نام و نشان
+| لایه | لاتین (فقط جای لوگو) | متن فارسی کاربر | رنگ امضا |
+|---|---|---|---|
+| هلدینگ | `rava` | — | کروم `#0B2E2A` |
+| منابع انسانی | Rava HR | سامانه منابع انسانی | `#0B7A6B` |
+| فروش | Rava CRM | مدیریت فروش | `#2B5FC9` |
+| جذب | Rava Talent | جذب و استخدام | `#6A4BC4` |
+| عملکرد | Rava Performance | ارزیابی عملکرد | `#0B6E99` |
+
+- نشان راوا «برش» است: ر بریده از ظرف + نقطهٔ مرجانی. محصولات: همان ظرف (گرید ۱۰۰، مربع ۹۲، گوشهٔ ۲۶) + گلیف خودشان + سرِ مرجانی.
+- **رنگ امضای محصول فقط برای آیکن، نشان، اسپلش و مارکتینگ**؛ رابط کاربری همهٔ محصولات سبز خلیج است (`brand-primary`).
+- در copy فارسی کاربر نام «راوا» نیاید؛ نام سرویس + نام سازمان مشتری.
+
+## رنگ — همیشه توکن، هرگز hex در کامپوننت
+- اقدام اصلی، تب/منوی فعال، toggle: `bg-brand-primary` + `text-on-brand`؛ hover `bg-brand-primary-hover`.
+- متن/لینک برند روی سطح: `text-brand-text` (در تیره خودکار روشن). انتخاب‌شده: `bg-brand-soft`. کروم تیره: `bg-brand-ink`.
+- مرجانی (`brand-coral`) فقط نقطهٔ انسانی: سرِ نشان، شمارهٔ اعلان، نوار فعال منو — نه سطح بزرگ.
+- **«تأیید شده/موفق» = `success` (سبزِ زردتر) + آیکن تیک**، هرگز رنگ برند؛ چون برند هم سبز است، آیکن اجباری است.
+- هشدار `warning`، خطا `danger`، اطلاعات `info` — همه با جفت `*-bg` و `*-border`.
+- نمودار: سری اصلی `chart-1`، مقایسه `chart-2`، محور و متن `chart-axis`، شبکه `chart-grid`. رنگ تصادفی ممنوع.
+- ممنوع: پالت‌های قدیمی (زرد `#fed813`، `keppel`، `saffron`، `gold-web`) و پترول قدیم `#0F5E78` به‌عنوان برند.
+
+## نشان و آیکن
+- فقط فایل‌های `brand/rava/logos/` و `brand/rava/app-icons/`؛ کشیدن، چرخاندن، سایه، گرادیان، تغییر رنگ نقطه یا جابه‌جایی آن ممنوع.
+- حریم: ¼ عرض ظرف. حداقل اندازه ۱۶px (≤۳۲px نسخهٔ `mark-compact` برای محصولات).
+- زمینهٔ تیره/رنگی ← `mark-reverse` یا `lockup-dark`. چاپ تک‌رنگ ← `*-mono-*`.
+- ایمیل ← `email-logo.png` (OWA از SVG پشتیبانی نمی‌کند).
+
+## تایپوگرافی
+- فارسی و UI: **Vazirmatn** (۴۰۰ بدنه، ۵۰۰ تأکید، ۷۰۰ تیتر). لاتین و wordmark: **Manrope** ۷۰۰. فقط محلی از `brand/rava/fonts/fonts.css`؛ هیچ CDN.
+- `font-variant-numeric: tabular-nums` در جدول و عدد هم‌ستون. ارقام UI فارسی؛ کد، شبا، کد ملی و خروجی CSV لاتین.
+
+## موشن
+- فقط کلاس‌های `brand/rava/motion/rava-motion.css`: `.rava-entry` (اسپلش)، `.rava-pulse` (تپش/چشمک)، `.rava-carve-loop` (تراش پیوسته؛ `.rava-inline` برای ۲۰–۲۴px)، `.rava-progress` (نوار نامعین **راست‌به‌چپ**).
+- منحنی `--ease-brand` (ease-out)؛ احترام به `prefers-reduced-motion` الزامی است.
+- لودر عمومی محصول = `rava-inline`؛ اسپینر عمومی جدید نساز.
+
+## RTL و نگارش
+- `dir="rtl"`، `lang="fa"`؛ propertyهای منطقی (`ps-*`/`pe-*`، `start`/`end`)؛ آیکن جهت‌دار flip شود؛ نوار پیشرفت از راست پر شود.
+- «فرآیند» درست است، نه «فرایند».
+- تولتیپ: پس‌زمینهٔ `tooltip-bg`، بدون `title` بومی.

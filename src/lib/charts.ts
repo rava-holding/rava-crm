@@ -1,10 +1,13 @@
 import { esc } from "@/lib/email";
+import { C } from "@/lib/brand";
+import tokens from "../../brand/rava/tokens/tokens.json";
 import { digits, formatDate, formatHours, jalaliMonth, monthLabel, toDate, toJalaliISO, weekRange } from "@/lib/dates";
 
 // Dependency-free SVG charts for the PDF report. Right-to-left: the earliest item sits on the right.
 
-export const PALETTE = ["#0f766e", "#d97706", "#2563eb", "#9333ea", "#db2777", "#65a30d"];
-const INK = "#1c2629", MUTED = "#66747a", GRID = "#e3e8e8";
+// Brand chart colors only: series 1 green, 2 coral, 3 light green; further slices step through the green ramp.
+export const PALETTE = [C["chart-1"], C["chart-2"], C["chart-3"], tokens.ramp.khalij["800"], tokens.ramp.coral["300"]];
+const INK = C.text, MUTED = C["chart-axis"], GRID = C["chart-grid"];
 
 type Entry = { workDate: string; minutes: number };
 export type Bin = { label: string; minutes: number };
@@ -54,9 +57,9 @@ export function timelineChart(bins: Bin[], title: string, cumulative = true) {
   if (cumulative && bins.length >= 3) {
     let acc = 0; const total = bins.reduce((a, b) => a + b.minutes, 0);
     const pts = bins.map((b, i) => { acc += b.minutes; return [xAt(i), top + plotH - (acc / (total || 1)) * plotH] as const; });
-    line = `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="#d97706" stroke-width="2" stroke-linejoin="round"/>${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.6" fill="#d97706"/>`).join("")}`;
+    line = `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="${C["chart-2"]}" stroke-width="2" stroke-linejoin="round"/>${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.6" fill="${C["chart-2"]}"/>`).join("")}`;
   }
-  const legend = `<g>${text(W - right, 12, title, { anchor: "end", size: 11, fill: INK, weight: 700 })}${cumulative && bins.length >= 3 ? `<circle cx="${left + 6}" cy="9" r="4" fill="#d97706"/>${text(left + 14, 12, "روند تجمعی (درصد از مجموع)", { anchor: "start", size: 9 })}` : ""}</g>`;
+  const legend = `<g>${text(W - right, 12, title, { anchor: "end", size: 11, fill: INK, weight: 700 })}${cumulative && bins.length >= 3 ? `<circle cx="${left + 6}" cy="9" r="4" fill="${C["chart-2"]}"/>${text(left + 14, 12, "روند تجمعی (درصد از مجموع)", { anchor: "start", size: 9 })}` : ""}</g>`;
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="V, Tahoma, sans-serif">${legend}${grid}${bars}${line}</svg>`;
 }
 

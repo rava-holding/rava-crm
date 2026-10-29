@@ -1,5 +1,6 @@
 "use client";
 
+import { Loader } from "@/components/Loader";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, FileText, Mail, X } from "lucide-react";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
@@ -77,9 +78,9 @@ export function ReportModal({ companyId, companyName, users, mailConfigured, onC
       {!mailConfigured && <div className="weekly-warn">ارسال ایمیل روی این سرور پیکربندی نشده است.</div>}
       {!users.length && <div className="weekly-warn">برای این شرکت هنوز کاربر کلاینتی اضافه نشده است.</div>}
       <div className="field"><span>نوع گزارش</span><Select value={kind} onChange={v => { setKind(v as PeriodKind); setAnchor(undefined); setActs([]); }} options={KINDS} /></div>
-      {stepped && <div className="weekly-week"><button className="icon-button bordered" title="بعدی" onClick={() => preview && setAnchor(shiftPeriod(preview.period, 1).start)}><ChevronRight size={18} /></button>
+      {stepped && <div className="weekly-week"><button className="icon-button bordered" data-tip="بعدی" onClick={() => preview && setAnchor(shiftPeriod(preview.period, 1).start)}><ChevronRight size={18} /></button>
         <strong>{preview ? preview.period.label : "..."}</strong>
-        <button className="icon-button bordered" title="قبلی" onClick={() => preview && setAnchor(shiftPeriod(preview.period, -1).start)}><ChevronLeft size={18} /></button></div>}
+        <button className="icon-button bordered" data-tip="قبلی" onClick={() => preview && setAnchor(shiftPeriod(preview.period, -1).start)}><ChevronLeft size={18} /></button></div>}
       {kind === "custom" && <div className="form-row"><div className="field"><span>از تاریخ</span><JalaliDateInput value={from} onChange={setFrom} /></div><div className="field"><span>تا تاریخ</span><JalaliDateInput value={until} onChange={setUntil} /></div></div>}
       {kind === "all" && preview && <div className="pp-line"><span>{preview.period.label}</span></div>}
       {preview ? <>
@@ -95,7 +96,7 @@ export function ReportModal({ companyId, companyName, users, mailConfigured, onC
         {preview.completedTasks.length > 0 && <div className="pp-line"><span>کارهای انجام‌شده در ایمیل می‌آید</span><b>{digits(preview.completedTasks.length)}</b></div>}
         {preview.month.overCap && <div className="weekly-warn">ساعت {preview.month.label} از سقف گذشته؛ در ایمیل «نیازمند تایید» نوشته می‌شود.</div>}
         {preview.alreadySentAt && <label className="weekly-warn weekly-check"><input type="checkbox" checked={force} onChange={e => setForce(e.target.checked)} />برای این بازه قبلاً در {formatDate(preview.alreadySentAt, true)} ارسال شده؛ دوباره بفرستم.</label>}
-      </> : <div className="loading-state"><div className="spinner" /></div>}
+      </> : <div className="loading-state"><Loader /></div>}
       {error && <div className="login-error">{error}</div>}
       <div className="modal-actions">
         {preview && <a className="button-secondary" href={pdfHref} target="_blank" rel="noreferrer"><FileText size={16} /> پیش‌نمایش PDF</a>}

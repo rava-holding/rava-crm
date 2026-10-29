@@ -1,0 +1,41 @@
+/* اختیاری: تم تیره از تنظیم سیستم، وقتی محصول خودش کلاس/attribute نمی‌گذارد. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]):not(.light) {
+    --brand-primary: #0B7A6B;
+    --brand-primary-hover: #0E8A78;
+    --on-brand: #FFFFFF;
+    --brand-text: #5FD4BE;
+    --brand-soft: #12302B;
+    --brand-ink: #0A1F1C;
+    --brand-coral: #F58C74;
+    --bg: #0D1513;
+    --surface: #141D1B;
+    --surface-2: #18221F;
+    --border: #26332F;
+    --border-strong: #35443F;
+    --text: #E3ECE9;
+    --text-muted: #98A9A4;
+    --focus: #5FD4BE;
+    --tooltip-bg: #F2F2F2;
+    --tooltip-text: #141414;
+    --scrim: rgba(0, 0, 0, 0.6);
+    --chart-1: #2FB39E;
+    --chart-2: #F58C74;
+    --chart-3: #2E5A52;
+    --chart-axis: #98A9A4;
+    --chart-grid: #26332F;
+    --success: #6FD39A;
+    --success-bg: #12301F;
+    --success-border: #1E4A31;
+    --warning: #F2C46B;
+    --warning-bg: #33270C;
+    --warning-border: #57431A;
+    --danger: #F49B92;
+    --danger-bg: #3A1714;
+    --danger-border: #5C2722;
+    --info: #8DB8F5;
+    --info-bg: #13243F;
+    --info-border: #22406B;
+    color-scheme: dark;
+  }
+}
