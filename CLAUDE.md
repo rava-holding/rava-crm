@@ -1,4 +1,4 @@
-# پیگیر (Peygir) — rules for working on this codebase
+# Rava CRM — rules for working on this codebase
 
 ## Every feature must also be exposed through MCP
 Whenever a new feature, entity, field or capability is added to the web app, add matching MCP support in the same change:

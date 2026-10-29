@@ -1,5 +1,5 @@
 [Unit]
-Description=Peygir CRM (Next.js)
+Description=Rava CRM (Next.js)
 After=network.target postgresql.service
 Wants=postgresql.service
 
