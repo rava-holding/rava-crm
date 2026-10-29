@@ -15,7 +15,7 @@ STAGE="$(mktemp -d)"; trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/app"
 cp -R .next/standalone/. "$STAGE/app/"
 mkdir -p "$STAGE/app/.next/static" && cp -R .next/static/. "$STAGE/app/.next/static/"
-[ -d public ] && cp -R public "$STAGE/app/public"
+mkdir -p "$STAGE/app/public" && cp -R public/. "$STAGE/app/public/"
 rm -rf "$STAGE"/app/node_modules/@img/sharp-*darwin* "$STAGE"/app/.env*
 cp -R drizzle "$STAGE/drizzle"
 cp deploy/migrate.sh "$STAGE/migrate.sh"
