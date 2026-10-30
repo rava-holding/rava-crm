@@ -17,6 +17,7 @@ export function reportSummaryText(r: Report) {
   if (hasHours(r)) {
     lines.push(`در این بازه مجموعاً ${formatHours(r.totalMinutes)} ساعت کار انجام شد.`);
     if (r.byPerson.length > 1) lines.push(`سهم هر نفر: ${r.byPerson.map(p => `${p.name} ${formatHours(p.minutes)}`).join("، ")}`);
+    if (r.byTag.length) lines.push(`به تفکیک برچسب: ${r.byTag.map(t => `${t.name} ${formatHours(t.minutes)}`).join("، ")}`);
     for (const p of r.projects) {
       lines.push("", `${p.name} (${formatHours(p.minutes)} ساعت)`);
       for (const item of p.items) lines.push(`- ${item}`);
@@ -33,7 +34,7 @@ export function reportHtml(r: Report, note: string, summary: string) {
   const link = `${appUrl()}/client/${r.company.id}`;
   const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)}: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? ' — <b style="color:${C.danger}">از سقف گذشته و نیازمند تایید شماست</b>' : ""}</p>` : "";
   const hours = hasHours(r) ? `<p style="font-size:16px;margin:12px 0 6px">مجموع ساعت: <b>${formatHours(r.totalMinutes)}</b></p>
-${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${cap}
+${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${r.byTag.length ? `<p style="margin:6px 0">به تفکیک برچسب: ${r.byTag.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`).join(" · ")}</p>` : ""}${cap}
 ${r.byMonth.length > 1 ? `<p style="margin:6px 0;color:${C["text-muted"]}">${r.byMonth.map(m => `${esc(m.label)}: ${formatHours(m.minutes)}`).join(" · ")}</p>` : ""}
 ${r.projects.map(p => `<div style="margin:14px 0 4px"><b>${esc(p.name)}</b> <span style="color:${C["text-muted"]}">(${formatHours(p.minutes)} ساعت)</span></div><ul style="margin:0;padding:0 20px 0 0">${p.items.map(i => `<li>${esc(i)}</li>`).join("")}${p.moreItems ? `<li style="color:${C["text-muted"]}">و ${p.moreItems.toLocaleString("fa-IR")} مورد دیگر (جزئیات در فایل پیوست)</li>` : ""}</ul>`).join("")}` : "";
   const acts = r.activities.included.length ? `<h3 style="margin:22px 0 6px;font-size:15px">گزارش فعالیت‌ها</h3>${r.activities.included.map(a => { const ex = noteExcerpt(a.content); return `<div style="margin:10px 0;padding:10px 14px;background:${C.bg};border-radius:10px"><b>${esc(a.title)}</b> <span style="color:${C["text-muted"]};font-size:12px">${esc(formatDate(a.date, true))}</span><div style="white-space:pre-wrap;margin-top:4px">${esc(ex.text)}</div>${ex.truncated ? '<div style="color:${C["text-muted"]};font-size:12.5px;margin-top:4px">ادامه‌ی گزارش در فایل PDF پیوست است.</div>' : ""}</div>`; }).join("")}` : "";

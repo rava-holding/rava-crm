@@ -1,3 +1,4 @@
+import { sql } from "drizzle-orm";
 import { boolean, integer, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 export const companies = pgTable("companies", {
@@ -81,6 +82,8 @@ export const timeEntries = pgTable("time_entries", {
   workDate: text("work_date").notNull(),
   minutes: integer("minutes").notNull(),
   description: text("description").notNull().default(""),
+  // Free labels (e.g. "جریان") to split hours in reports; empty for entries logged before tags existed.
+  tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
 });

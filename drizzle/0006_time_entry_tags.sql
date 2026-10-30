@@ -1,0 +1,1 @@
+ALTER TABLE "time_entries" ADD COLUMN "tags" text[] DEFAULT '{}'::text[] NOT NULL;

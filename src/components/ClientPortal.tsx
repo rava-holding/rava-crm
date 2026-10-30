@@ -1,5 +1,6 @@
 "use client";
 
+import { TagChips } from "@/components/TagInput";
 import { Loader } from "@/components/Loader";
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { BadgeCheck, CalendarDays, Check, CheckCircle2, ClipboardList, Clock3, LogOut, MessageSquare, Printer, TriangleAlert } from "lucide-react";
@@ -15,8 +16,8 @@ type Task = { id: number; title: string; dueDate: string; isDone: boolean; prior
 type Report = {
   viewer: { name: string; email: string }; company: { id: number; name: string; monthlyCapHours: number | null };
   month: string; monthLabel: string; totalMinutes: number; monthMinutes: number; capMinutes: number | null; overCap: boolean;
-  byPerson: Group[]; byProject: Group[]; months: { month: string; label: string; minutes: number }[];
-  entries: { id: number; workDate: string; person: string; projectName: string; minutes: number; description: string }[];
+  byPerson: Group[]; byProject: Group[]; byTag: Group[]; months: { month: string; label: string; minutes: number }[];
+  entries: { id: number; workDate: string; person: string; projectName: string; minutes: number; description: string; tags: string[] }[];
   tasks: Task[]; comments: Comment[];
   approval: { by: string; email: string; at: string; approvedMinutes: number; changedSince: boolean } | null;
 };
@@ -86,6 +87,7 @@ export function ClientPortal({ companyId }: { companyId: number }) {
           <div className="stat-card"><div className="stat-label">مجموع کل</div><div className="stat-value">{formatHours(data.totalMinutes)}<span className="unit">ساعت</span></div><div className="stat-foot">از ابتدای همکاری</div></div>
           <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک نفر</div>{data.byPerson.length ? data.byPerson.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>) : <div className="stat-foot">—</div>}</div>
           <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک پروژه</div>{data.byProject.length ? data.byProject.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>) : <div className="stat-foot">—</div>}</div>
+          {data.byTag.length > 0 && <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک برچسب</div>{data.byTag.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>)}</div>}
         </div>
 
         <section className={`panel cp-approval ${data.approval && !data.approval.changedSince ? "ok" : data.overCap ? "warn" : ""}`}>
@@ -96,7 +98,7 @@ export function ClientPortal({ companyId }: { companyId: number }) {
 
         <section className="panel detail-panel"><div className="panel-head"><div><h2>ورودی‌های {data.monthLabel}</h2><p>هر ردیف یک بازه‌ی کار ثبت‌شده است.</p></div></div>
           {data.entries.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th><th /></tr></thead><tbody>
-            {data.entries.map(e => <Fragment key={e.id}><tr><td>{formatDate(e.workDate)}</td><td>{e.person}</td><td>{e.projectName}</td><td className="cp-num">{formatHours(e.minutes)}</td><td className="cp-desc">{e.description || "—"}</td><td>{commentBtn(`e${e.id}`)}</td></tr>
+            {data.entries.map(e => <Fragment key={e.id}><tr><td>{formatDate(e.workDate)}</td><td>{e.person}</td><td>{e.projectName}</td><td className="cp-num">{formatHours(e.minutes)}</td><td className="cp-desc">{e.description || "—"} <TagChips tags={e.tags} /></td><td>{commentBtn(`e${e.id}`)}</td></tr>
               {(open === `e${e.id}` || commentsFor(`e${e.id}`).length > 0) && <tr className="cp-thread-row"><td colSpan={6}>{thread(`e${e.id}`)}</td></tr>}</Fragment>)}
           </tbody></table></div> : <div className="empty-state"><div className="empty-icon"><CalendarDays size={23} /></div><strong>ساعتی در این ماه ثبت نشده</strong></div>}
         </section>

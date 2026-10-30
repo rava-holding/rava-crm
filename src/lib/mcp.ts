@@ -45,6 +45,8 @@ const companyRef = {
   companyName: z.string().optional().describe("Company name; reuses the company with this exact name or creates it"),
 };
 const legacyClient = { client: z.string().optional().describe("Deprecated alias of companyName") };
+const tagsArg = z.array(z.string().min(1).max(30)).max(5).describe('Tags (برچسب) for the entry, e.g. ["جریان"]; max 5, each up to 30 characters. On update this replaces all tags; [] removes them.');
+const tagFilter = z.string().describe('Only entries with this tag (exact match); "بدون برچسب" = entries without any tag.');
 const monthArg = z.string().regex(/^\d{4}-\d{2}$/).describe('Jalali month "YYYY-MM", e.g. "1405-08" (آبان ۱۴۰۵). Defaults to the current month.');
 const outward = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
@@ -59,6 +61,7 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
 - Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
+- Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use: reuse them instead of inventing variants.
 - Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it.
 - Clients sign in with their email (invite_client_user). Approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - There are no delete tools; tell the user to delete from the web app if needed.`;
@@ -214,23 +217,28 @@ export const mcpHandler = createMcpHandler(server => {
   server.registerTool("log_time", {
     title: "Log time",
     description: "Log hours worked on a project (by you or a team member). The client sees these entries (date, person, hours, description) in their portal and weekly report, so write the description for the client. Time is in half-hour steps (0.5, 1, 1.5 …); the smallest unit is 0.5 hour and other values are rejected.",
-    inputSchema: z.object({ projectId: id, person: z.string().min(1).describe("Who did the work, e.g. امید"), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …"), date: dateArg.optional().describe("Defaults to today"), description: z.string().optional() }), annotations: write,
+    inputSchema: z.object({ projectId: id, person: z.string().min(1).describe("Who did the work, e.g. امید"), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …"), date: dateArg.optional().describe("Defaults to today"), description: z.string().optional(), tags: tagsArg.optional() }), annotations: write,
   }, ({ date, ...args }) => run(() => portal.addTimeEntry({ ...args, workDate: date })));
 
   server.registerTool("update_time_entry", {
-    title: "Update time entry", description: "Change a time entry (person, hours, date or description). Only the fields you pass change. Deleting is done in the web app.",
-    inputSchema: z.object({ entryId: id, projectId: id.optional(), person: z.string().optional(), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …").optional(), date: dateArg.optional(), description: z.string().optional() }), annotations: write,
+    title: "Update time entry", description: "Change a time entry (person, hours, date, description or tags). Only the fields you pass change. Passing tags replaces the entry's tags. Deleting is done in the web app.",
+    inputSchema: z.object({ entryId: id, projectId: id.optional(), person: z.string().optional(), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …").optional(), date: dateArg.optional(), description: z.string().optional(), tags: tagsArg.optional() }), annotations: write,
   }, ({ entryId, date, ...args }) => run(() => portal.updateTimeEntry(entryId, { ...args, ...(date !== undefined ? { workDate: date } : {}) })));
 
   server.registerTool("list_time_entries", {
-    title: "List time entries", description: "List logged time, newest first, optionally for one company, project or person, and/or one Jalali month.",
-    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), person: z.string().optional(), month: monthArg.optional() }), annotations: readOnly,
-  }, ({ companyId, projectId, person, month }) => run(async () => (await portal.listTimeEntries({ companyId, projectId, person, month })).map(e => ({ ...e, hours: toHours(e.minutes) }))));
+    title: "List time entries", description: "List logged time, newest first, optionally for one company, project, person or tag, and/or one Jalali month. Each entry includes its tags.",
+    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), person: z.string().optional(), month: monthArg.optional(), tag: tagFilter.optional() }), annotations: readOnly,
+  }, ({ companyId, projectId, person, month, tag }) => run(async () => (await portal.listTimeEntries({ companyId, projectId, person, month, tag })).map(e => ({ ...e, hours: toHours(e.minutes) }))));
 
   server.registerTool("get_time_summary", {
-    title: "Get time summary", description: "Hours for a company in a Jalali month: total, per person, per project, versus the monthly cap, and the list of months.",
-    inputSchema: z.object({ companyId: id, month: monthArg.optional() }), annotations: readOnly,
-  }, ({ companyId, month }) => run(async () => { const t = await portal.getTimeSummary(companyId, month); const h = (m: number) => toHours(m); return { company: t.company, month: t.month, monthLabel: t.monthLabel, monthHours: h(t.monthMinutes), totalHours: h(t.totalMinutes), capHours: t.capMinutes ? h(t.capMinutes) : null, overCap: t.overCap, byPerson: t.byPerson.map(p => ({ person: p.name, hours: h(p.minutes) })), byProject: t.byProject.map(p => ({ project: p.name, hours: h(p.minutes) })), months: t.months.map(m => ({ month: m.month, label: m.label, hours: h(m.minutes) })) }; }));
+    title: "Get time summary", description: "Hours for a company in a Jalali month: total, per person, per project, per tag (byTag), versus the monthly cap (the cap always counts all hours; a tag filter only narrows the breakdowns and fills tagHours), and the list of months.",
+    inputSchema: z.object({ companyId: id, month: monthArg.optional(), tag: tagFilter.optional() }), annotations: readOnly,
+  }, ({ companyId, month, tag }) => run(async () => { const t = await portal.getTimeSummary(companyId, month, tag); const h = (m: number) => toHours(m); return { company: t.company, month: t.month, monthLabel: t.monthLabel, monthHours: h(t.monthMinutes), totalHours: h(t.totalMinutes), capHours: t.capMinutes ? h(t.capMinutes) : null, overCap: t.overCap, tag: t.tag, tagHours: t.tagMinutes === null ? null : h(t.tagMinutes), byTag: t.byTag.map(x => ({ tag: x.name, hours: h(x.minutes) })), byPerson: t.byPerson.map(p => ({ person: p.name, hours: h(p.minutes) })), byProject: t.byProject.map(p => ({ project: p.name, hours: h(p.minutes) })), months: t.months.map(m => ({ month: m.month, label: m.label, hours: h(m.minutes) })) }; }));
+
+  server.registerTool("list_time_tags", {
+    title: "List time tags", description: "Tags already used on time entries, most used first. Reuse these when tagging new hours.",
+    inputSchema: z.object({}), annotations: readOnly,
+  }, () => run(() => portal.listTags()));
 
   server.registerTool("invite_client_user", {
     title: "Invite client user", description: "Give a client contact access to their company's report portal. They sign in with their email (a one-time link is emailed to them) and can see hours and shared tasks, approve months and comment. Revoking access is done in the web app.",
@@ -261,13 +269,14 @@ export const mcpHandler = createMcpHandler(server => {
     period: z.enum(["week", "month", "quarter", "all", "custom"]).optional().describe("week (default; Iranian week Saturday–Friday), month (Jalali month), quarter (Jalali season), all (the whole engagement: the comprehensive report), custom (needs from and until)"),
     anchor: dateArg.optional().describe("Any date inside the week/month/season you want; defaults to today"),
     from: dateArg.optional().describe("Start of a custom range"), until: dateArg.optional().describe("End of a custom range"),
+    tag: tagFilter.optional(),
     activityIds: z.array(id).optional().describe("Ids of project notes/meetings to include in full in the report (see availableActivities in the preview). Notes are internal: nothing from them is included unless you list the id here, and only after the user chose them."),
   };
-  type PeriodInput = { period?: "week" | "month" | "quarter" | "all" | "custom"; anchor?: string; from?: string; until?: string; activityIds?: number[] };
-  const reportOpts = (a: PeriodInput) => ({ kind: a.period ?? "week", anchor: a.anchor || undefined, from: a.from || undefined, until: a.until || undefined, activityIds: a.activityIds });
+  type PeriodInput = { period?: "week" | "month" | "quarter" | "all" | "custom"; anchor?: string; from?: string; until?: string; activityIds?: number[]; tag?: string };
+  const reportOpts = (a: PeriodInput) => ({ kind: a.period ?? "week", anchor: a.anchor || undefined, from: a.from || undefined, until: a.until || undefined, activityIds: a.activityIds, tag: a.tag || undefined });
   const previewReport = (companyId: number, a: PeriodInput) => run(async () => {
     const r = await portal.buildReport(companyId, reportOpts(a));
-    return { company: r.company, period: r.period, totalHours: toHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), byMonth: r.byMonth.map(m => ({ month: m.month, label: m.label, hours: toHours(m.minutes) })), summary: weekly.reportSummaryText(r), availableActivities: r.activities.available, includedActivityIds: r.activities.included.map(x => x.id), completedTasks: r.completedTasks, clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt };
+    return { company: r.company, period: r.period, tag: r.tag, totalHours: toHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), byTag: r.byTag.map(t => ({ tag: t.name, hours: toHours(t.minutes) })), byMonth: r.byMonth.map(m => ({ month: m.month, label: m.label, hours: toHours(m.minutes) })), summary: weekly.reportSummaryText(r), availableActivities: r.activities.available, includedActivityIds: r.activities.included.map(x => x.id), completedTasks: r.completedTasks, clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt };
   });
   const sendArgs = {
     note: z.string().optional().describe("Personal note shown at the top of the email"), copyToOwner: z.boolean().optional(),
@@ -303,4 +312,4 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Set the main report recipient", description: "Choose which client user is the main recipient (To:) of the weekly report email for a company. The other client users are CC'd only when you ask for it in send_weekly_report.",
     inputSchema: z.object({ companyId: id, userId: id }), annotations: write,
   }, ({ companyId, userId }) => run(() => portal.setPrimaryClientUser(companyId, userId)));
-}, { serverInfo: { name: "rava-crm", version: "1.5.0" }, instructions });
+}, { serverInfo: { name: "rava-crm", version: "1.6.0" }, instructions });
