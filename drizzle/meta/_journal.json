@@ -50,6 +50,13 @@
       "when": 1793392553703,
       "tag": "0006_time_entry_tags",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1793394013825,
+      "tag": "0007_admin_password_reset",
+      "breakpoints": true
     }
   ]
 }

@@ -142,3 +142,18 @@ export const reportEmails = pgTable("report_emails", {
   note: text("note").notNull().default(""),
   sentAt: timestamp("sent_at").notNull().defaultNow(),
 });
+
+// Owner password set through «فراموشی رمز عبور»; when present it replaces ADMIN_PASSWORD from the env.
+export const adminSettings = pgTable("admin_settings", {
+  id: integer("id").primaryKey().default(1),
+  passwordHash: text("password_hash").notNull(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const adminResetTokens = pgTable("admin_reset_tokens", {
+  id: serial("id").primaryKey(),
+  tokenHash: text("token_hash").notNull().unique(),
+  expiresAt: timestamp("expires_at").notNull(),
+  usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
