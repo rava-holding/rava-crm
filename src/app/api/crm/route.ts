@@ -3,6 +3,7 @@ import * as crm from "@/lib/crm";
 import * as portal from "@/lib/portal";
 import { mailConfigured } from "@/lib/email";
 import * as weekly from "@/lib/weekly";
+import * as accounting from "@/lib/accounting";
 
 export const dynamic = "force-dynamic";
 
@@ -14,8 +15,8 @@ const fail = (error: unknown, fallback: string) => {
 
 export async function GET() {
   try {
-    const [base, extra] = await Promise.all([crm.getAll(), portal.getPortalAdminData()]);
-    return NextResponse.json({ ...base, ...extra, mailConfigured: mailConfigured() });
+    const [base, extra, money] = await Promise.all([crm.getAll(), portal.getPortalAdminData(), accounting.getAccountingData()]);
+    return NextResponse.json({ ...base, ...extra, ...money, mailConfigured: mailConfigured() });
   } catch (error) {
     return fail(error, "دریافت اطلاعات ممکن نشد.");
   }
@@ -45,7 +46,16 @@ export async function POST(request: NextRequest) {
     else if (action === "followup.update") await crm.updateFollowup(id, payload);
     else if (action === "followup.toggle") await crm.setFollowupDone(id, Boolean(payload.isDone));
     else if (action === "file.create") await crm.createFile(payload);
-    else if (verb === "delete" && kind in { timeEntry: 1, clientUser: 1, company: 1, project: 1, contact: 1, activity: 1, followup: 1, file: 1 }) await crm.remove(kind as crm.Kind, id);
+    else if (action === "seller.update") await accounting.updateSeller(payload);
+    else if (action === "contract.set") await accounting.setProjectContract(Number(payload.projectId) || 0, payload);
+    else if (action === "invoice.create") return NextResponse.json({ success: true, invoice: await accounting.createInvoice(payload) });
+    else if (action === "invoice.fromMilestone") return NextResponse.json({ success: true, invoice: await accounting.createInvoiceFromMilestone(Number(payload.milestoneId) || 0, payload) });
+    else if (action === "invoice.update") await accounting.updateInvoice(id, payload);
+    else if (action === "invoice.status") await accounting.setInvoiceStatus(id, String(payload.status || ""));
+    else if (action === "payment.create") await accounting.recordPayment(payload);
+    else if (action === "payment.update") await accounting.updatePayment(id, payload);
+    else if (action === "payment.delete") { const [p] = (await accounting.listPayments()).filter(x => x.id === id); await crm.remove("payment", id); await accounting.afterPaymentDeleted(p?.invoiceId ?? null); }
+    else if (verb === "delete" && kind in { timeEntry: 1, clientUser: 1, company: 1, project: 1, contact: 1, activity: 1, followup: 1, file: 1, invoice: 1 }) await crm.remove(kind as crm.Kind, id);
     else return NextResponse.json({ error: "درخواست نامعتبر است." }, { status: 400 });
 
     return NextResponse.json({ success: true });

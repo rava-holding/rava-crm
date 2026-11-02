@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { activities, clientUsers, companies, contacts, files, followups, projects, timeEntries } from "@/db/schema";
+import { activities, clientUsers, companies, contacts, files, followups, invoices, payments, projects, timeEntries } from "@/db/schema";
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
@@ -146,6 +146,11 @@ function companyValues(input: Input, partial: boolean) {
   const v: Partial<typeof companies.$inferInsert> = {};
   if (!partial || has(input, "name")) { v.name = text(input.name); if (!v.name) throw new CrmError("نام شرکت الزامی است."); }
   for (const key of ["industry", "phone", "email", "website", "address", "notes"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  for (const key of ["legalName", "nationalId", "economicCode", "registrationNo", "postalCode"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  if (!partial || has(input, "invoicePrefix")) {
+    v.invoicePrefix = text(input.invoicePrefix).toUpperCase();
+    if (!/^[A-Z0-9]{0,8}$/.test(v.invoicePrefix)) throw new CrmError("پیشوند شمارهٔ فاکتور فقط حروف و ارقام لاتین (حداکثر ۸ کاراکتر) است، مثلاً AVK.");
+  }
   if (has(input, "monthlyCapHours") || input.monthlyCapHours === null) {
     const cap = text(input.monthlyCapHours) === "" ? null : Math.round(number(input.monthlyCapHours));
     if (cap !== null && (cap < 1 || cap > 744)) throw new CrmError("سقف ساعت ماهانه باید بین ۱ تا ۷۴۴ باشد.");
@@ -279,7 +284,7 @@ export async function createFile(input: Input) {
   return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
-const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files };
+const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files, invoice: invoices, payment: payments };
 export type Kind = keyof typeof tables;
 export async function remove(kind: Kind, id: number) {
   const table = tables[kind];

@@ -5,3 +5,8 @@ export const PRIORITIES = ["معمولی", "مهم"] as const;
 export const FILE_CATEGORIES = ["فایل", "قرارداد", "پیوست جلسه"] as const;
 export const PROJECT_COLORS = ["#0B7A6B", "#F07A5F", "#2B5FC9", "#0A5249", "#74C7B5"] as const;
 export const OWNER_SIDES = ["team", "client"] as const;
+export const INVOICE_KINDS = ["پیش‌فاکتور", "فاکتور"] as const;
+// پیش‌نویس can still be edited; صادرشده freezes the content (only the status changes after that).
+export const INVOICE_STATUSES = ["پیش‌نویس", "صادرشده", "پرداخت‌شده", "باطل"] as const;
+export const PAYMENT_METHODS = ["واریز", "چک", "نقد"] as const;
+export const SELLER_KINDS = ["حقیقی", "حقوقی"] as const;

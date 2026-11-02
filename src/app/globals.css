@@ -618,3 +618,49 @@ a { text-decoration: none; color: inherit; }
 .rp-charts .rp-wide { grid-column: 1 / -1; }
 @media (max-width: 720px) { .rp-charts { grid-template-columns: minmax(0, 1fr); } }
 .stat-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
+
+/* ---------- accounting (حساب‌ها) ---------- */
+.modal-card.modal-wide { width: min(100%, 780px); }
+.money-input { font-variant-numeric: tabular-nums; text-align: left; }
+.money-hint { display: block; margin-top: 4px; font-size: 11.5px; color: var(--faint); }
+.money-note, .money-muted { font-size: 12.5px; color: var(--muted); margin: 0; line-height: 1.8; }
+.money-subhead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border-soft); padding-top: 12px; font-size: 13px; }
+.money-subhead small { color: var(--faint); font-size: 11.5px; }
+.money-bad { color: var(--danger); font-weight: 700; }
+.money-row { display: grid; grid-template-columns: 1.4fr 80px 1.4fr auto auto; gap: 10px; align-items: end; }
+.money-row.money-ded { grid-template-columns: 1.6fr 1fr auto auto; }
+.money-row-amt { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; padding-bottom: 11px; }
+.money-row .icon-button, .money-row .weekly-check { margin-bottom: 8px; }
+.money-line { border: 1px solid var(--border-soft); border-radius: 11px; padding: 10px 12px; display: grid; gap: 8px; background: var(--surface-2); }
+.money-line-top { display: flex; gap: 8px; align-items: end; } .money-line-top .field { flex: 1; }
+.money-line-grid { display: grid; grid-template-columns: 80px 1.4fr 1fr 1fr; gap: 10px; }
+.money-totals { background: var(--primary-soft); border-radius: 11px; padding: 11px 14px; display: grid; gap: 4px; }
+.money-totals small { color: var(--muted); font-size: 12px; }
+.money-payable { font-size: 14px; } .money-payable b { color: var(--primary); }
+.money-actions { flex-wrap: wrap; }
+.money-actions a.button-secondary { text-decoration: none; }
+.cp-table tr.money-minus td { color: var(--danger); }
+.cp-table tr.money-void td { color: var(--faint); text-decoration: line-through; }
+.cp-table tr.money-void td:last-child, .cp-table tr.money-void td:nth-last-child(2) { text-decoration: none; }
+.cp-table tr.money-company td { font-weight: 700; background: var(--surface-2); }
+.cp-table tr.money-sub td:first-child { padding-right: 26px; color: var(--muted); }
+.pp-chip.void { background: var(--surface-3); color: var(--muted); }
+.pp-chip:not(.ok):not(.warn):not(.void) { background: var(--surface-3); color: var(--text-2); }
+.money-stat { font-variant-numeric: tabular-nums; font-size: 22px; }
+.money-banner { margin-bottom: 16px; }
+.money-milestone { display: flex; align-items: center; justify-content: space-between; gap: 10px; border-top: 1px solid var(--border-soft); padding-top: 10px; }
+.money-milestone > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; } .money-milestone strong { font-size: 13.5px; } .money-milestone span { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.money-inv { display: inline-flex; align-items: center; gap: 8px; border: 1px solid var(--border); background: var(--surface); border-radius: 9px; padding: 5px 10px; font-size: 12.5px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.money-inv:hover { border-color: var(--primary); }
+.money-extra { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.money-balance { margin-bottom: 12px; }
+.money-legal { border: 1px solid var(--border-soft); border-radius: 10px; padding: 8px 12px; }
+.money-legal summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.money-legal[open] { display: grid; gap: 12px; } .money-legal[open] summary { margin-bottom: 4px; }
+@media (max-width: 720px) {
+  .money-row, .money-row.money-ded { grid-template-columns: 1fr 1fr; }
+  .money-line-grid { grid-template-columns: 1fr 1fr; }
+  .money-milestone { flex-wrap: wrap; }
+}
+.hours-actions a.icon-button { display: inline-grid; vertical-align: middle; }
+.money-number { white-space: nowrap; }

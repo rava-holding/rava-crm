@@ -3,6 +3,7 @@ import { z } from "zod";
 import * as crm from "@/lib/crm";
 import * as portal from "@/lib/portal";
 import * as weekly from "@/lib/weekly";
+import * as accounting from "@/lib/accounting";
 import { currentMonth, formatHours, toHours, toJalaliISO } from "@/lib/dates";
 import { guessMime, readContent, toDataUrl } from "@/lib/file-content";
 import { BRAND } from "@/lib/brand";
@@ -17,7 +18,7 @@ function withJalali(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     out[key] = withJalali(v);
-    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
+    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt" || key === "issueDate" || key === "paidOn") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
   }
   return out;
 }
@@ -64,6 +65,7 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use: reuse them instead of inventing variants.
 - Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it.
 - Clients sign in with their email (invite_client_user). Some companies are flagged approvalNotRequired (no monthly approval needed; set via create_company/update_company). Otherwise approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
+- Accounting (حساب‌ها, internal only: nothing here is shown to or emailed to the client). Every amount is in RIALS (1 toman = 10 rials); convert when the user speaks in toman. A project can have a contract amount and installments (set_project_contract, e.g. 20/45/35%); create_invoice_from_milestone turns an installment into a draft pre-invoice with license and services lines and, by default, a 5% social-security (ماده ۳۸) deduction on the services share (insurancePercent=0 turns it off). create_invoice builds any other pre-invoice/invoice. Invoices start as پیش‌نویس (editable) and update_invoice with status صادرشده issues them, which locks the content and freezes the seller/buyer details; after that only the status changes (پرداخت‌شده, باطل). Issuing needs the seller profile (get_seller_profile / update_seller_profile) and ideally the buyer's legal fields on the company (legalName, nationalId, economicCode, registrationNo, postalCode, invoicePrefix). Numbers look like AVK-1405-001 (company prefix, Jalali year, sequence). record_payment logs money received (optionally against an invoice; an issued invoice turns پرداخت‌شده when fully paid). get_balances shows per company/project: contract, invoiced, received, held deductions, due now and left on the contract. get_invoice returns pdfPath: the PDF opens at the app URL + pdfPath for the signed-in owner.
 - There are no delete tools; tell the user to delete from the web app if needed.`;
 
 export const mcpHandler = createMcpHandler(server => {
@@ -111,6 +113,9 @@ export const mcpHandler = createMcpHandler(server => {
   const companyFields = {
     industry: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
     website: z.string().optional(), address: z.string().optional(), notes: z.string().optional(),
+    legalName: z.string().optional().describe("Registered name printed on invoices, e.g. شرکت آواکتان قشم (سهامی خاص)"),
+    nationalId: z.string().optional().describe("شناسهٔ ملی"), economicCode: z.string().optional().describe("کد اقتصادی"), registrationNo: z.string().optional().describe("شمارهٔ ثبت"), postalCode: z.string().optional(),
+    invoicePrefix: z.string().regex(/^[A-Za-z0-9]{0,8}$/).optional().describe("Latin prefix of this client's invoice numbers, e.g. AVK"),
   };
   server.registerTool("list_companies", {
     title: "List companies",
@@ -312,4 +317,81 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Set the main report recipient", description: "Choose which client user is the main recipient (To:) of the weekly report email for a company. The other client users are CC'd only when you ask for it in send_weekly_report.",
     inputSchema: z.object({ companyId: id, userId: id }), annotations: write,
   }, ({ companyId, userId }) => run(() => portal.setPrimaryClientUser(companyId, userId)));
-}, { serverInfo: { name: "rava-crm", version: "1.6.0" }, instructions });
+  // ---- accounting: contract installments, invoices, payments ----
+  const amountArg = z.union([z.number().int().nonnegative(), z.string()]).describe("Amount in RIALS (toman × 10), e.g. 1400000000");
+  const lineArg = z.object({ description: z.string().min(1), quantity: z.number().positive().optional().describe("Default 1"), unitPrice: amountArg, discount: amountArg.optional(), vat: amountArg.optional().describe("VAT in rials; 0 when the seller is not VAT-registered") });
+  const deductionArg = z.object({ title: z.string().min(1), amount: amountArg, refundable: z.boolean().optional().describe("Held by the client and paid later (default true)") });
+  const invoiceStatus = z.enum(accounting.INVOICE_STATUSES).describe("پیش‌نویس (draft) → صادرشده (issued, content locked) → پرداخت‌شده; باطل = void");
+  const invoiceKind = z.enum(accounting.INVOICE_KINDS);
+
+  server.registerTool("get_seller_profile", {
+    title: "Get seller profile", description: "The issuer printed on every invoice (name, national id, address, bank account, IBAN, VAT registration).",
+    inputSchema: z.object({}), annotations: readOnly,
+  }, () => run(() => accounting.getSeller()));
+
+  server.registerTool("update_seller_profile", {
+    title: "Update seller profile", description: "Change the issuer details printed on invoices. Only the fields you pass change. Already issued invoices keep the details they were issued with.",
+    inputSchema: z.object({
+      name: z.string().optional(), personKind: z.enum(accounting.SELLER_KINDS).optional().describe("حقیقی = individual, حقوقی = company"), nationalId: z.string().optional(), economicCode: z.string().optional(), registrationNo: z.string().optional(),
+      address: z.string().optional(), postalCode: z.string().optional(), phone: z.string().optional(), email: z.string().optional(),
+      bankName: z.string().optional(), accountNo: z.string().optional(), iban: z.string().optional().describe("IR + 24 digits"), vatRegistered: z.boolean().optional(), footerNote: z.string().optional(),
+    }), annotations: write,
+  }, args => run(() => accounting.updateSeller(args)));
+
+  server.registerTool("set_project_contract", {
+    title: "Set project contract and installments",
+    description: "Set a project's contract amount (rials) and its payment installments. Passing milestones replaces the list: include the id of an existing installment to keep/update it; installments left out are removed (refused while an invoice points to one). Percents must add up to 100; each amount defaults to percent × contract. serviceAmount = the services part of that installment (the rest is license); it is the base of the 5% social-security deduction.",
+    inputSchema: z.object({ projectId: id, contractAmount: amountArg.nullable().optional().describe("Rials; empty string or null removes it"), contractTitle: z.string().optional(),
+      milestones: z.array(z.object({ id: id.optional(), title: z.string().min(1).describe("e.g. پیش‌پرداخت"), percent: z.number().min(0).max(100), amount: amountArg.optional(), serviceAmount: amountArg.optional(), servicePercent: z.number().min(0).max(100).optional(), dueNote: z.string().optional().describe("Due term as in the contract, e.g. هم‌زمان با امضای قرارداد"), dueDate: dateArg.optional() })).optional() }), annotations: write,
+  }, ({ projectId, contractAmount, ...args }) => run(() => accounting.setProjectContract(projectId, { ...args, ...(contractAmount !== undefined ? { contractAmount: contractAmount ?? "" } : {}) })));
+
+  server.registerTool("get_project_contract", {
+    title: "Get project contract", description: "A project's contract amount and installments, with the invoices issued for each installment and its state (صادرنشده / پیش‌نویس / صادرشده / پرداخت‌شده).",
+    inputSchema: z.object({ projectId: id }), annotations: readOnly,
+  }, ({ projectId }) => run(() => accounting.getContract(projectId)));
+
+  server.registerTool("list_invoices", {
+    title: "List invoices", description: "Pre-invoices and invoices, newest first, with totals (total, deducted, payable, paid, remaining; rials). Filter by company, project, status or kind.",
+    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), status: invoiceStatus.optional(), kind: invoiceKind.optional() }), annotations: readOnly,
+  }, args => run(() => accounting.listInvoices(args)));
+
+  server.registerTool("get_invoice", {
+    title: "Get invoice", description: "One invoice with its lines, deductions, totals, payments, the seller and buyer details as printed, and pdfPath (open it at the app URL for the PDF).",
+    inputSchema: z.object({ invoiceId: id }), annotations: readOnly,
+  }, ({ invoiceId }) => run(() => accounting.getInvoice(invoiceId)));
+
+  server.registerTool("create_invoice", {
+    title: "Create invoice", description: "Create a draft pre-invoice (پیش‌فاکتور) or invoice (فاکتور) with lines and optional deductions. The number is assigned automatically. Pass status=صادرشده to issue it right away (only after the user confirmed the content). For a contract installment prefer create_invoice_from_milestone.",
+    inputSchema: z.object({ companyId: id.optional().describe("Buyer; taken from the project when omitted"), projectId: id.optional(), kind: invoiceKind.optional(), issueDate: dateArg.optional().describe("Defaults to today"), validDays: z.number().int().min(0).optional().describe("Validity of a pre-invoice in days (default 15)"), title: z.string().optional(), notes: z.string().optional().describe("One remark per line"), lines: z.array(lineArg).min(1), deductions: z.array(deductionArg).optional(), status: z.enum(["پیش‌نویس", "صادرشده"]).optional() }), annotations: write,
+  }, args => run(() => accounting.createInvoice(args)));
+
+  server.registerTool("create_invoice_from_milestone", {
+    title: "Pre-invoice for a contract installment", description: "Draft pre-invoice for one installment of a project contract (get_project_contract lists the ids): a license line and a services line, a 5% social-security deduction on the services share (insurancePercent, 0 = none) and the due term as a note. Review it with the user, then issue it with update_invoice status=صادرشده.",
+    inputSchema: z.object({ milestoneId: id, issueDate: dateArg.optional(), validDays: z.number().int().min(0).optional(), insurancePercent: z.number().min(0).max(100).optional(), kind: invoiceKind.optional(), title: z.string().optional(), notes: z.string().optional() }), annotations: write,
+  }, ({ milestoneId, ...args }) => run(() => accounting.createInvoiceFromMilestone(milestoneId, args)));
+
+  server.registerTool("update_invoice", {
+    title: "Update invoice", description: "Edit a draft (only the fields you pass change; lines/deductions replace the whole list) or change the status. Issued invoices are locked: only status changes (صادرشده → پرداخت‌شده or باطل). To correct an issued invoice, void it and create a new one. Deleting is done in the web app.",
+    inputSchema: z.object({ invoiceId: id, status: invoiceStatus.optional(), kind: invoiceKind.optional(), companyId: id.optional(), projectId: id.nullable().optional(), issueDate: dateArg.optional(), validDays: z.number().int().min(0).optional(), title: z.string().optional(), notes: z.string().optional(), lines: z.array(lineArg).min(1).optional(), deductions: z.array(deductionArg).optional() }), annotations: write,
+  }, ({ invoiceId, ...args }) => run(() => accounting.updateInvoice(invoiceId, args)));
+
+  server.registerTool("record_payment", {
+    title: "Record payment", description: "Log money received from a client (rials), optionally against an invoice (the company and project are then taken from it). An issued invoice becomes پرداخت‌شده once its payments cover the payable amount.",
+    inputSchema: z.object({ amount: amountArg, companyId: id.optional(), projectId: id.optional(), invoiceId: id.optional(), paidOn: dateArg.optional().describe("Defaults to today"), method: z.enum(accounting.PAYMENT_METHODS).optional(), reference: z.string().optional().describe("Bank tracking or cheque number"), note: z.string().optional() }), annotations: write,
+  }, args => run(() => accounting.recordPayment(args)));
+
+  server.registerTool("update_payment", {
+    title: "Update payment", description: "Change a recorded payment. Only the fields you pass change. Deleting is done in the web app.",
+    inputSchema: z.object({ paymentId: id, amount: amountArg.optional(), companyId: id.optional(), projectId: id.optional(), invoiceId: id.optional(), paidOn: dateArg.optional(), method: z.enum(accounting.PAYMENT_METHODS).optional(), reference: z.string().optional(), note: z.string().optional() }), annotations: write,
+  }, ({ paymentId, ...args }) => run(() => accounting.updatePayment(paymentId, args)));
+
+  server.registerTool("list_payments", {
+    title: "List payments", description: "Payments received, newest first, optionally for one company, project or invoice.",
+    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), invoiceId: id.optional() }), annotations: readOnly,
+  }, args => run(() => accounting.listPayments(args)));
+
+  server.registerTool("get_balances", {
+    title: "Get balances", description: "Per company (and its projects): contract amount, invoiced (issued/paid invoices), received, held deductions, due now on issued invoices, and what is left on the contract. All in rials.",
+    inputSchema: z.object({ companyId: id.optional() }), annotations: readOnly,
+  }, ({ companyId }) => run(() => accounting.balances(companyId)));
+}, { serverInfo: { name: "rava-crm", version: "1.7.0" }, instructions });

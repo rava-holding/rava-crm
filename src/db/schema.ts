@@ -1,5 +1,8 @@
 import { sql } from "drizzle-orm";
-import { boolean, integer, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { bigint, boolean, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+
+// Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
+const rial = (name: string) => bigint(name, { mode: "number" });
 
 export const companies = pgTable("companies", {
   id: serial("id").primaryKey(),
@@ -12,6 +15,13 @@ export const companies = pgTable("companies", {
   notes: text("notes").notNull().default(""),
   monthlyCapHours: integer("monthly_cap_hours"),
   approvalNotRequired: boolean("approval_not_required").notNull().default(false),
+  // Buyer details printed on invoices.
+  legalName: text("legal_name").notNull().default(""),
+  nationalId: text("national_id").notNull().default(""),
+  economicCode: text("economic_code").notNull().default(""),
+  registrationNo: text("registration_no").notNull().default(""),
+  postalCode: text("postal_code").notNull().default(""),
+  invoicePrefix: text("invoice_prefix").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -26,6 +36,8 @@ export const projects = pgTable("projects", {
   progress: integer("progress").notNull().default(0),
   dueDate: text("due_date").notNull().default(""),
   color: text("color").notNull().default("#0B7A6B"),
+  contractAmount: rial("contract_amount"),
+  contractTitle: text("contract_title").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -156,5 +168,98 @@ export const adminResetTokens = pgTable("admin_reset_tokens", {
   tokenHash: text("token_hash").notNull().unique(),
   expiresAt: timestamp("expires_at").notNull(),
   usedAt: timestamp("used_at"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/* ---------- accounting ---------- */
+
+// The issuer printed on invoices (single row, id = 1).
+export const sellerProfile = pgTable("seller_profile", {
+  id: integer("id").primaryKey().default(1),
+  name: text("name").notNull().default(""),
+  personKind: text("person_kind").notNull().default("حقیقی"),
+  nationalId: text("national_id").notNull().default(""),
+  economicCode: text("economic_code").notNull().default(""),
+  registrationNo: text("registration_no").notNull().default(""),
+  address: text("address").notNull().default(""),
+  postalCode: text("postal_code").notNull().default(""),
+  phone: text("phone").notNull().default(""),
+  email: text("email").notNull().default(""),
+  bankName: text("bank_name").notNull().default(""),
+  accountNo: text("account_no").notNull().default(""),
+  iban: text("iban").notNull().default(""),
+  vatRegistered: boolean("vat_registered").notNull().default(false),
+  footerNote: text("footer_note").notNull().default(""),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+// Contract installments of a project (e.g. 20% / 45% / 35%).
+export const paymentMilestones = pgTable("payment_milestones", {
+  id: serial("id").primaryKey(),
+  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  percent: numeric("percent", { mode: "number" }).notNull().default(0),
+  amount: rial("amount").notNull(),
+  // Share of the amount that is services (the rest is license); base of the social-security deduction.
+  servicePercent: numeric("service_percent", { mode: "number" }).notNull().default(0),
+  dueNote: text("due_note").notNull().default(""),
+  dueDate: text("due_date").notNull().default(""),
+  sort: integer("sort").notNull().default(0),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+export type InvoiceParty = Record<string, string>;
+
+export const invoices = pgTable("invoices", {
+  id: serial("id").primaryKey(),
+  number: text("number").notNull().unique(),
+  kind: text("kind").notNull().default("پیش‌فاکتور"),
+  status: text("status").notNull().default("پیش‌نویس"),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  milestoneId: integer("milestone_id").references(() => paymentMilestones.id, { onDelete: "set null" }),
+  issueDate: text("issue_date").notNull(),
+  validDays: integer("valid_days").notNull().default(15),
+  title: text("title").notNull().default(""),
+  notes: text("notes").notNull().default(""),
+  // Frozen when the invoice is issued so later profile edits don't change it; live data is used while a draft.
+  sellerSnapshot: jsonb("seller_snapshot").$type<InvoiceParty>(),
+  buyerSnapshot: jsonb("buyer_snapshot").$type<InvoiceParty>(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+});
+
+export const invoiceLines = pgTable("invoice_lines", {
+  id: serial("id").primaryKey(),
+  invoiceId: integer("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
+  description: text("description").notNull(),
+  quantity: numeric("quantity", { mode: "number" }).notNull().default(1),
+  unitPrice: rial("unit_price").notNull(),
+  discount: rial("discount").notNull().default(0),
+  vat: rial("vat").notNull().default(0),
+  sort: integer("sort").notNull().default(0),
+});
+
+// Amounts the buyer keeps back from the payable total (e.g. 5% social-security on the services share).
+export const invoiceDeductions = pgTable("invoice_deductions", {
+  id: serial("id").primaryKey(),
+  invoiceId: integer("invoice_id").notNull().references(() => invoices.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),
+  amount: rial("amount").notNull(),
+  // Held by the buyer and paid back later (e.g. after the social-security clearance).
+  refundable: boolean("refundable").notNull().default(true),
+  sort: integer("sort").notNull().default(0),
+});
+
+export const payments = pgTable("payments", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  invoiceId: integer("invoice_id").references(() => invoices.id, { onDelete: "set null" }),
+  paidOn: text("paid_on").notNull(),
+  amount: rial("amount").notNull(),
+  method: text("method").notNull().default("واریز"),
+  reference: text("reference").notNull().default(""),
+  note: text("note").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });

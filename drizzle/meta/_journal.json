@@ -64,6 +64,13 @@
       "when": 1793446588540,
       "tag": "0008_company_approval_not_required",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1793603788456,
+      "tag": "0009_accounting",
+      "breakpoints": true
     }
   ]
 }

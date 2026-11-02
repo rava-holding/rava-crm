@@ -28,6 +28,7 @@ cp "$B/logos/crm/mark.svg"              "$PUB/brand/mark.svg"
 cp "$B/logos/crm/mark-compact.svg"      "$PUB/brand/mark-compact.svg"
 cp "$B/logos/crm/mark-reverse.svg"      "$PUB/brand/mark-reverse.svg"
 cp "$B/app-icons/email-logo.png"        "$PUB/brand/email-logo.png"
+cp "$B/logos/rava/lockup.svg"           "$PUB/brand/rava-lockup.svg"   # invoice PDF header (issuer is Rava Holding)
 cp "$B/motion/rava-inline.svg"           "$PUB/brand/rava-inline.svg"
 
 cp "$B/agent/rules/rava-visual-identity.mdc" "$ROOT/.claude/rules/rava-visual-identity.mdc"
