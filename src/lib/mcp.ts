@@ -63,7 +63,7 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use: reuse them instead of inventing variants.
 - Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it.
-- Clients sign in with their email (invite_client_user). Approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
+- Clients sign in with their email (invite_client_user). Some companies are flagged approvalNotRequired (no monthly approval needed; set via create_company/update_company). Otherwise approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - There are no delete tools; tell the user to delete from the web app if needed.`;
 
 export const mcpHandler = createMcpHandler(server => {
@@ -126,12 +126,12 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("create_company", {
     title: "Create company", description: "Add a client company. Check list_companies first; names are unique.",
-    inputSchema: z.object({ name: z.string().min(1), ...companyFields, monthlyCapHours: z.number().int().min(1).max(744).nullable().optional().describe("Monthly hour cap of the support contract; null removes it") }), annotations: write,
+    inputSchema: z.object({ name: z.string().min(1), ...companyFields, monthlyCapHours: z.number().int().min(1).max(744).nullable().optional().describe("Monthly hour cap of the support contract; null removes it"), approvalNotRequired: z.boolean().optional().describe("true = this client does not need to approve monthly hours (hides the approval box in their portal)") }), annotations: write,
   }, args => run(() => crm.createCompany(args)));
 
   server.registerTool("update_company", {
     title: "Update company", description: "Update some fields of a company (only the fields you pass are changed). Renaming also updates its projects and contacts.",
-    inputSchema: z.object({ companyId: id, name: z.string().optional(), ...companyFields, monthlyCapHours: z.number().int().min(1).max(744).nullable().optional().describe("Monthly hour cap; null removes it") }), annotations: write,
+    inputSchema: z.object({ companyId: id, name: z.string().optional(), ...companyFields, monthlyCapHours: z.number().int().min(1).max(744).nullable().optional().describe("Monthly hour cap; null removes it"), approvalNotRequired: z.boolean().optional().describe("true = this client does not need to approve monthly hours") }), annotations: write,
   }, ({ companyId, ...args }) => run(() => crm.updateCompany(companyId, args)));
 
   server.registerTool("search_contacts", {

@@ -11,6 +11,7 @@ export const companies = pgTable("companies", {
   address: text("address").notNull().default(""),
   notes: text("notes").notNull().default(""),
   monthlyCapHours: integer("monthly_cap_hours"),
+  approvalNotRequired: boolean("approval_not_required").notNull().default(false),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 

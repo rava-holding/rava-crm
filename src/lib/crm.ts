@@ -151,6 +151,7 @@ function companyValues(input: Input, partial: boolean) {
     if (cap !== null && (cap < 1 || cap > 744)) throw new CrmError("سقف ساعت ماهانه باید بین ۱ تا ۷۴۴ باشد.");
     v.monthlyCapHours = cap;
   }
+  if (!partial || has(input, "approvalNotRequired")) v.approvalNotRequired = Boolean(input.approvalNotRequired);
   return v;
 }
 const isDuplicate = (e: unknown) => (e as { code?: string; cause?: { code?: string } })?.code === "23505" || (e as { cause?: { code?: string } })?.cause?.code === "23505";

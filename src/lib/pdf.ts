@@ -21,13 +21,13 @@ const chromePath = () => process.env.CHROME_PATH || (existsSync(MAC_CHROME) ? MA
 
 export function reportPdfHtml(r: WeeklyReport) {
   const rows = [...r.entries].sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id - b.id);
-  const cap = r.month.capMinutes ? `<div class="chip ${r.month.overCap ? "bad" : ""}">ساعت ${esc(r.month.label)}: ${formatHours(r.month.minutes)} از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap ? " — نیازمند تایید" : ""}</div>` : "";
+  const cap = r.month.capMinutes ? `<div class="chip ${r.month.overCap ? "bad" : ""}">ساعت ${esc(r.month.label)}: ${formatHours(r.month.minutes)} از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap && !r.company.approvalNotRequired ? " — نیازمند تایید" : ""}</div>` : "";
   const hours = r.totalMinutes > 0;
   const tb = timeBins(r.entries, r.period.start, r.period.end);
   const unitTitle = { day: "ساعت در هر روز", week: "ساعت در هر هفته", month: "ساعت در هر ماه" }[tb.unit];
   const charts = hours ? `<h2>نمودارها</h2><div class="chart">${timelineChart(tb.bins, unitTitle, tb.bins.length > 14 || tb.unit !== "day")}</div>
 <div class="grid">${r.byPerson.length ? `<div class="chart">${donutChart(r.byPerson, "سهم هر نفر")}</div>` : ""}<div class="chart">${hbarChart(r.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه")}</div></div>` : "";
-  const months = r.byMonth.length > 1 ? `<h2>به تفکیک ماه</h2><table><thead><tr><th>ماه</th><th>ساعت</th><th>وضعیت تایید</th></tr></thead><tbody>${r.approvals.map(m => `<tr><td>${esc(m.label)}</td><td class="n">${formatHours(m.minutes)}</td><td>${m.approval ? (m.approval.changedSince ? "پس از تایید تغییر کرده" : `تایید شده توسط ${esc(m.approval.by)}`) : "تایید نشده"}</td></tr>`).join("")}</tbody></table>` : "";
+  const months = r.byMonth.length > 1 && !r.company.approvalNotRequired ? `<h2>به تفکیک ماه</h2><table><thead><tr><th>ماه</th><th>ساعت</th><th>وضعیت تایید</th></tr></thead><tbody>${r.approvals.map(m => `<tr><td>${esc(m.label)}</td><td class="n">${formatHours(m.minutes)}</td><td>${m.approval ? (m.approval.changedSince ? "پس از تایید تغییر کرده" : `تایید شده توسط ${esc(m.approval.by)}`) : "تایید نشده"}</td></tr>`).join("")}</tbody></table>` : "";
   const tagTable = r.byTag.length ? `<h2>به تفکیک برچسب</h2><table><thead><tr><th>برچسب</th><th>ساعت</th></tr></thead><tbody>${r.byTag.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${formatHours(t.minutes)}</td></tr>`).join("")}</tbody></table>${r.byTag.length > 1 && r.entries.some(e => e.tags.length > 1) ? '<p class="muted" style="margin:4px 0 0">ورودی دارای چند برچسب، زیر هر برچسب شمرده می‌شود.</p>' : ""}` : "";
   const acts = r.activities.included.length ? `<h2>گزارش فعالیت‌ها</h2>${r.activities.included.map(a => `<div class="act"><div class="act-h"><b>${esc(a.title)}</b><span>${esc(a.projectName)} · ${formatDate(a.date, true)}</span></div>${noteToHtml(a.content)}</div>`).join("")}` : "";
   const done = r.completedTasks.length ? `<h2>کارهای انجام‌شده</h2><ul class="plain">${r.completedTasks.map(t => `<li>${esc(t.title)}${t.assignee ? ` <span class="muted">— ${esc(t.assignee)}</span>` : ""}</li>`).join("")}</ul>` : "";

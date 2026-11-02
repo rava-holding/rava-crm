@@ -3,6 +3,7 @@ import { CrmError } from "@/lib/crm";
 import { buildReport } from "@/lib/portal";
 import { reportSummaryText } from "@/lib/weekly";
 import { renderReportPdf } from "@/lib/pdf";
+import { donutChart, hbarChart, timelineChart, timeBins } from "@/lib/charts";
 import type { PeriodKind } from "@/lib/dates";
 
 export const dynamic = "force-dynamic";
@@ -23,7 +24,15 @@ export async function GET(request: NextRequest) {
       const pdf = await renderReportPdf(report);
       return new Response(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(`${report.period.title}-${report.company.name}-${report.period.start}.pdf`)}`, "Cache-Control": "no-store" } });
     }
-    return NextResponse.json({ ...report, summary: reportSummaryText(report) }, { headers: { "Cache-Control": "no-store" } });
+    const tb = timeBins(report.entries, report.period.start, report.period.end);
+    const unitTitle = { day: "ساعت در هر روز", week: "ساعت در هر هفته", month: "ساعت در هر ماه" }[tb.unit];
+    const charts = report.totalMinutes > 0 ? {
+      timeline: timelineChart(tb.bins, unitTitle, tb.bins.length > 14 || tb.unit !== "day"),
+      people: report.byPerson.length ? donutChart(report.byPerson, "سهم هر نفر") : "",
+      projects: report.projects.length ? hbarChart(report.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه") : "",
+      tags: report.byTag.length ? hbarChart(report.byTag, "به تفکیک برچسب") : "",
+    } : null;
+    return NextResponse.json({ ...report, summary: reportSummaryText(report), charts }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof CrmError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("report error", error);

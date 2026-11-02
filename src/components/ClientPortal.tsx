@@ -14,7 +14,7 @@ type Group = { name: string; minutes: number };
 type Comment = { id: number; month: string; entryId: number | null; taskId: number | null; authorKind: "client" | "owner"; authorName: string; body: string; createdAt: string };
 type Task = { id: number; title: string; dueDate: string; isDone: boolean; priority: string; ownerSide: "team" | "client"; assignee: string; projectName: string; doneByClient: boolean };
 type Report = {
-  viewer: { name: string; email: string }; company: { id: number; name: string; monthlyCapHours: number | null };
+  viewer: { name: string; email: string }; company: { id: number; name: string; monthlyCapHours: number | null; approvalNotRequired: boolean };
   month: string; monthLabel: string; totalMinutes: number; monthMinutes: number; capMinutes: number | null; overCap: boolean;
   byPerson: Group[]; byProject: Group[]; byTag: Group[]; months: { month: string; label: string; minutes: number }[];
   entries: { id: number; workDate: string; person: string; projectName: string; minutes: number; description: string; tags: string[] }[];
@@ -90,11 +90,11 @@ export function ClientPortal({ companyId }: { companyId: number }) {
           {data.byTag.length > 0 && <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک برچسب</div>{data.byTag.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>)}</div>}
         </div>
 
-        <section className={`panel cp-approval ${data.approval && !data.approval.changedSince ? "ok" : data.overCap ? "warn" : ""}`}>
+        {!data.company.approvalNotRequired && <section className={`panel cp-approval ${data.approval && !data.approval.changedSince ? "ok" : data.overCap ? "warn" : ""}`}>
           {data.approval && !data.approval.changedSince ? <><BadgeCheck size={22} /><div><strong>این ماه تایید شده است</strong><p>{data.approval.by} · {formatDate(data.approval.at, true)} · {formatHours(data.approval.approvedMinutes)}</p></div></>
             : <><div className="cp-approval-text">{data.overCap ? <TriangleAlert size={22} /> : <CheckCircle2 size={22} />}<div><strong>{data.approval?.changedSince ? "بعد از تایید قبلی، ساعت‌های این ماه تغییر کرده است" : data.overCap ? "ساعت این ماه از سقف قرارداد گذشته و نیازمند تایید شماست" : "گزارش این ماه منتظر تایید شماست"}</strong>{data.approval?.changedSince && <p>تایید قبلی: {data.approval.by} · {formatHours(data.approval.approvedMinutes)}</p>}</div></div>
               {data.monthMinutes > 0 && <button className="button-primary" disabled={busy} onClick={() => { if (window.confirm(`گزارش ${data.monthLabel} (${formatHours(data.monthMinutes)} ساعت) تایید شود؟`)) act({ action: "approve" }, "گزارش تایید شد"); }}><Check size={17} /> تایید گزارش {data.monthLabel}</button>}</>}
-        </section>
+        </section>}
 
         <section className="panel detail-panel"><div className="panel-head"><div><h2>ورودی‌های {data.monthLabel}</h2><p>هر ردیف یک بازه‌ی کار ثبت‌شده است.</p></div></div>
           {data.entries.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th><th /></tr></thead><tbody>

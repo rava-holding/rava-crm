@@ -1,20 +1,20 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, Clock3, Copy, Mail, MessageSquare, Plus, Star, Trash2, UserPlus } from "lucide-react";
+import { BadgeCheck, BarChart3, Clock3, Copy, Mail, MessageSquare, Plus, Star, Trash2, UserPlus } from "lucide-react";
 import type { ClientUser, ReportApproval, ReportComment, ReportEmail, TimeEntry } from "@/components/portal-types";
 import { currentMonth, formatDate, formatHours, jalaliMonth, monthLabel } from "@/lib/dates";
 
 type Props = {
-  company: { id: number; name: string; monthlyCapHours: number | null };
+  company: { id: number; name: string; monthlyCapHours: number | null; approvalNotRequired: boolean };
   entries: TimeEntry[]; users: ClientUser[]; comments: ReportComment[]; approvals: ReportApproval[]; emails: ReportEmail[];
   mailConfigured: boolean; taskTitle: (id: number) => string;
-  onAddTime: () => void; onWeekly: () => void; onInvite: () => void; onRemoveUser: (u: ClientUser) => void; onSetPrimary: (u: ClientUser) => void;
+  onOpen: () => void; onAddTime: () => void; onWeekly: () => void; onInvite: () => void; onRemoveUser: (u: ClientUser) => void; onSetPrimary: (u: ClientUser) => void;
   onReply: (body: string, month: string) => Promise<boolean>; onCopied: (msg: string) => void;
 };
 
 /** Hours, client access, approvals and comments for one company (company page). */
-export function CompanyPortalPanel({ company, entries, users, comments, approvals, emails, mailConfigured, taskTitle, onAddTime, onWeekly, onInvite, onRemoveUser, onSetPrimary, onReply, onCopied }: Props) {
+export function CompanyPortalPanel({ company, entries, users, comments, approvals, emails, mailConfigured, taskTitle, onOpen, onAddTime, onWeekly, onInvite, onRemoveUser, onSetPrimary, onReply, onCopied }: Props) {
   const [reply, setReply] = useState("");
   const mine = entries.filter(e => e.companyId === company.id);
   const now = currentMonth();
@@ -31,14 +31,14 @@ export function CompanyPortalPanel({ company, entries, users, comments, approval
   const loginUrl = typeof window === "undefined" ? "" : `${window.location.origin}/client/login`;
 
   return <>
-    <section className="panel detail-panel"><div className="panel-head"><div><h2>ساعت‌ها</h2><p>ساعت کار ثبت‌شده روی پروژه‌های این شرکت</p></div>
-      <div className="pp-actions"><button className="button-soft" onClick={onAddTime}><Clock3 size={16} /> ثبت ساعت</button><button className="button-primary" onClick={onWeekly}><Mail size={16} /> ارسال گزارش</button></div></div>
+    <section className="panel detail-panel"><div className="panel-head"><div><h2>گزارش‌ها</h2><p>ساعت کار، تایید ماه‌ها و ارسال گزارش به کارفرما</p></div>
+      <div className="pp-actions"><button className="button-soft" onClick={onOpen}><BarChart3 size={16} /> ورود به گزارش‌ها</button><button className="button-soft" onClick={onAddTime}><Clock3 size={16} /> ثبت ساعت</button><button className="button-primary" onClick={onWeekly}><Mail size={16} /> ارسال گزارش</button></div></div>
       <div className="pp-grid">
         <div className="pp-line"><span>{monthLabel(now)}</span><b>{formatHours(monthMinutes)}{cap ? ` از ${formatHours(cap)}` : ""}</b></div>
         {cap > 0 && <div className="progress-track"><div style={{ width: `${Math.min(100, Math.round((monthMinutes / cap) * 100))}%`, backgroundColor: monthMinutes > cap ? "var(--danger)" : "var(--primary-solid)" }} /></div>}
         {[...people].map(([n, m]) => <div className="pp-line" key={n}><span>{n}</span><b>{formatHours(m)}</b></div>)}
         <div className="pp-grid">{months.map(m => { const a = approvalOf(m), minutes = byMonth.get(m) ?? 0; return <div className="pp-line" key={m}><span>{monthLabel(m)} · {formatHours(minutes)}</span>
-          {a ? <span className={`pp-chip ${a.approvedMinutes === minutes ? "ok" : "warn"}`}><BadgeCheck size={14} />{a.approvedMinutes === minutes ? `تایید ${a.approverName || a.approverEmail}` : "پس از تایید تغییر کرده"}</span> : minutes ? <span className="pp-chip warn">منتظر تایید</span> : null}</div>; })}</div>
+          {a ? <span className={`pp-chip ${a.approvedMinutes === minutes ? "ok" : "warn"}`}><BadgeCheck size={14} />{a.approvedMinutes === minutes ? `تایید ${a.approverName || a.approverEmail}` : "پس از تایید تغییر کرده"}</span> : minutes && !company.approvalNotRequired ? <span className="pp-chip warn">منتظر تایید</span> : null}</div>; })}</div>
         <div className="pp-line"><small>{lastEmail ? `آخرین گزارش هفتگی: ${formatDate(lastEmail.sentAt, true)}` : "هنوز گزارش هفتگی ارسال نشده"}</small></div>
       </div></section>
 

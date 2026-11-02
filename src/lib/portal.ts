@@ -105,7 +105,7 @@ export async function getTimeSummary(companyId: number, month?: string, tag?: st
   const capMinutes = company.monthlyCapHours ? company.monthlyCapHours * 60 : null;
   const months = group(entries, e => jalaliMonth(e.workDate)).sort((a, b) => b.name.localeCompare(a.name)).map(m => ({ month: m.name, label: monthLabel(m.name), minutes: m.minutes }));
   return {
-    company: { id: company.id, name: company.name, monthlyCapHours: company.monthlyCapHours },
+    company: { id: company.id, name: company.name, monthlyCapHours: company.monthlyCapHours, approvalNotRequired: company.approvalNotRequired },
     month: key, monthLabel: monthLabel(key),
     totalMinutes: entries.reduce((a, e) => a + e.minutes, 0), monthMinutes, capMinutes,
     overCap: capMinutes !== null && monthMinutes > capMinutes,
@@ -231,6 +231,7 @@ export async function approveMonth(email: string, companyId: number, month: stri
   const user = await clientUser(email, companyId);
   if (!/^\d{4}-\d{2}$/.test(month)) throw new CrmError("ماه نامعتبر است.");
   const summary = await getTimeSummary(companyId, month);
+  if (summary.company.approvalNotRequired) throw new CrmError("برای این شرکت تایید ساعت‌ها لازم نیست.");
   if (!summary.monthMinutes) throw new CrmError("در این ماه ساعتی برای تایید ثبت نشده است.");
   const [row] = await db.insert(reportApprovals).values({ companyId, month, clientUserId: user.id, approverName: user.name, approverEmail: user.email, approvedMinutes: summary.monthMinutes }).returning();
   return { ...row, companyName: summary.company.name, monthLabel: summary.monthLabel };
@@ -322,7 +323,7 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
   const [lastSent] = await db.select().from(reportEmails).where(and(eq(reportEmails.companyId, companyId), eq(reportEmails.weekStart, period.start), eq(reportEmails.weekEnd, period.end))).orderBy(desc(reportEmails.sentAt)).limit(1);
 
   return {
-    company: { id: company.id, name: company.name },
+    company: { id: company.id, name: company.name, approvalNotRequired: company.approvalNotRequired },
     period, week: { start: period.start, end: period.end },
     tag, entries, totalMinutes, byPerson: group(entries, e => e.person), byTag: groupByTag(entries), projects: projectsWork, byMonth, approvals,
     activities: { available, included },

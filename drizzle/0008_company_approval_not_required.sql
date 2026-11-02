@@ -1,0 +1,1 @@
+ALTER TABLE "companies" ADD COLUMN "approval_not_required" boolean DEFAULT false NOT NULL;
