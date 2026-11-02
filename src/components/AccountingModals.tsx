@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { ArrowLeft, Ban, CheckCircle2, FileDown, Plus, Send, Trash2, Wallet, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Ban, CheckCircle2, Download, ExternalLink, FileText, Plus, Send, Trash2, Wallet, X } from "lucide-react";
 import { Select } from "@/components/Select";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
 import { MoneyInput } from "@/components/MoneyInput";
@@ -14,8 +14,8 @@ import { formatRial, formatToman, invoiceTotals } from "@/lib/money";
 const opts = (list: readonly string[]) => list.map(v => ({ value: v, label: v }));
 type Saved = (message: string) => void;
 
-function Shell({ eyebrow, title, wide, onClose, children }: { eyebrow: string; title: string; wide?: boolean; onClose: () => void; children: ReactNode }) {
-  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className={`modal-card${wide ? " modal-wide" : ""}`} role="dialog" aria-modal="true">
+function Shell({ eyebrow, title, wide, className = "", onClose, children }: { eyebrow: string; title: string; wide?: boolean; className?: string; onClose: () => void; children: ReactNode }) {
+  return <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) onClose(); }}><div className={`modal-card${wide ? " modal-wide" : ""} ${className}`} role="dialog" aria-modal="true">
     <div className="modal-top"><div><div className="eyebrow">{eyebrow}</div><h2>{title}</h2></div><button className="icon-button" onClick={onClose}><X size={20} /></button></div>
     {children}
   </div></div>;
@@ -115,9 +115,9 @@ type DeductionDraft = { title: string; amount: number | ""; refundable: boolean 
 const toLineDraft = (l: InvoiceLine): LineDraft => ({ description: l.description, quantity: String(l.quantity), unitPrice: l.unitPrice, discount: l.discount || "", vat: l.vat || "" });
 const toDeductionDraft = (d: InvoiceDeduction): DeductionDraft => ({ title: d.title, amount: d.amount, refundable: d.refundable });
 
-export function InvoiceModal({ invoice, defaults, companies, projects, onClose, onSaved, onPayment }: {
+export function InvoiceModal({ invoice, defaults, companies, projects, onClose, onSaved, onPayment, onPdf }: {
   invoice: Invoice | null; defaults?: { companyId?: number; projectId?: number }; companies: Ref[]; projects: Ref[];
-  onClose: () => void; onSaved: Saved; onPayment: (invoice: Invoice) => void;
+  onClose: () => void; onSaved: Saved; onPayment: (invoice: Invoice) => void; onPdf: (invoice: Invoice) => void;
 }) {
   const editable = !invoice || invoice.status === "پیش‌نویس";
   const [kind, setKind] = useState(invoice?.kind ?? "پیش‌فاکتور");
@@ -191,7 +191,7 @@ export function InvoiceModal({ invoice, defaults, companies, projects, onClose, 
       </div>
       {error && <p className="weekly-warn">{error}</p>}
       <div className="modal-actions money-actions">
-        {invoice && <a className="button-secondary" href={`/api/invoice/${invoice.id}?pdf=1`} target="_blank" rel="noreferrer"><FileDown size={16} /> PDF</a>}
+        {invoice && <button type="button" className="button-secondary" onClick={() => onPdf(invoice)}><FileText size={16} /> مشاهدهٔ PDF</button>}
         {invoice && (invoice.status === "صادرشده" || invoice.status === "پرداخت‌شده") && <button type="button" className="button-secondary" onClick={() => onPayment(invoice)}><Wallet size={16} /> ثبت دریافتی</button>}
         {invoice && invoice.status === "صادرشده" && <button type="button" className="button-secondary" disabled={busy} onClick={() => status("پرداخت‌شده", "فاکتور پرداخت‌شده علامت خورد")}><CheckCircle2 size={16} /> پرداخت‌شده</button>}
         {invoice && invoice.status !== "باطل" && <button type="button" className="button-secondary danger-on-hover" disabled={busy} onClick={() => { if (window.confirm(`${invoice.kind} ${invoice.number} باطل شود؟ شماره‌اش دوباره استفاده نمی‌شود.`)) void status("باطل", "باطل شد"); }}><Ban size={16} /> باطل</button>}
@@ -234,5 +234,20 @@ export function PaymentModal({ payment, defaults, companies, projects, invoices,
       {error && <p className="weekly-warn">{error}</p>}
       <div className="modal-actions"><button type="button" className="button-secondary" onClick={onClose}>انصراف</button><button type="submit" disabled={busy || !companyId || amount === ""} className="button-primary">{busy ? "در حال ذخیره..." : "ثبت"} <ArrowLeft size={17} /></button></div>
     </form>
+  </Shell>;
+}
+
+/* ---------- PDF preview ---------- */
+
+/** Shows the invoice PDF inside the app (the browser's own PDF viewer in an iframe), with download and new-tab links. */
+export function PdfModal({ invoice, onClose, onBack }: { invoice: Invoice; onClose: () => void; onBack?: () => void }) {
+  const src = `/api/invoice/${invoice.id}?pdf=1`;
+  return <Shell eyebrow={invoice.companyName} title={`${invoice.kind} ${invoice.number}`} className="modal-pdf" onClose={onClose}>
+    <div className="pdf-frame"><iframe src={`${src}#view=FitH`} title={`${invoice.kind} ${invoice.number}`} /></div>
+    <div className="modal-actions pdf-actions">
+      {onBack && <button type="button" className="button-secondary" onClick={onBack}><ArrowRight size={16} /> بازگشت به {invoice.kind}</button>}
+      <a className="button-secondary" href={src} target="_blank" rel="noreferrer"><ExternalLink size={16} /> باز کردن در تب تازه</a>
+      <a className="button-primary" href={`${src}&download=1`}><Download size={16} /> دانلود</a>
+    </div>
   </Shell>;
 }

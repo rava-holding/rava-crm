@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { BadgeCheck, FilePlus2, FileText, Landmark, Pencil, Plus, Receipt, Trash2, Wallet } from "lucide-react";
 import { Select } from "@/components/Select";
-import { ContractModal, InvoiceModal, PaymentModal, SellerModal } from "@/components/AccountingModals";
+import { ContractModal, InvoiceModal, PaymentModal, PdfModal, SellerModal } from "@/components/AccountingModals";
 import { crmAction, STATUS_CHIP, type AccountingData, type Invoice, type Payment, type Ref } from "@/components/accounting-types";
 import { INVOICE_STATUSES } from "@/lib/constants";
 import { digits, formatDate } from "@/lib/dates";
@@ -14,6 +14,7 @@ type Open =
   | { kind: "payment"; payment: Payment | null; defaults?: { companyId?: number; projectId?: number | null; invoiceId?: number; amount?: number } }
   | { kind: "seller" }
   | { kind: "contract"; project: Ref }
+  | { kind: "pdf"; invoice: Invoice; fromInvoice?: boolean }
   | null;
 
 /**
@@ -26,8 +27,9 @@ export function useAccounting(data: AccountingData, companies: Ref[], projects: 
   const fresh = (id: number) => data.invoices.find(i => i.id === id) ?? null;
   const element = !open ? null
     : open.kind === "seller" ? <SellerModal seller={data.seller} onClose={() => setOpen(null)} onSaved={saved} />
+    : open.kind === "pdf" ? <PdfModal invoice={open.invoice} onClose={() => setOpen(null)} onBack={open.fromInvoice ? () => setOpen({ kind: "invoice", invoice: open.invoice }) : undefined} />
     : open.kind === "contract" ? <ContractModal project={open.project} milestones={data.milestones.filter(m => m.projectId === open.project.id)} onClose={() => setOpen(null)} onSaved={saved} />
-    : open.kind === "invoice" ? <InvoiceModal key={open.invoice?.id ?? "new"} invoice={open.invoice ? fresh(open.invoice.id) ?? open.invoice : null} defaults={open.defaults} companies={companies} projects={projects} onClose={() => setOpen(null)} onSaved={saved}
+    : open.kind === "invoice" ? <InvoiceModal key={open.invoice?.id ?? "new"} invoice={open.invoice ? fresh(open.invoice.id) ?? open.invoice : null} defaults={open.defaults} companies={companies} projects={projects} onClose={() => setOpen(null)} onSaved={saved} onPdf={inv => setOpen({ kind: "pdf", invoice: inv, fromInvoice: true })}
         onPayment={inv => setOpen({ kind: "payment", payment: null, defaults: { companyId: inv.companyId, projectId: inv.projectId, invoiceId: inv.id, amount: inv.totals.remaining || inv.totals.payable } })} />
     : <PaymentModal payment={open.payment} defaults={open.defaults} companies={companies} projects={projects} invoices={data.invoices} onClose={() => setOpen(null)} onSaved={saved} />;
 
@@ -51,6 +53,7 @@ export function useAccounting(data: AccountingData, companies: Ref[], projects: 
     invoice: (invoice: Invoice | null, defaults?: { companyId?: number; projectId?: number }) => setOpen({ kind: "invoice", invoice, defaults }),
     payment: (payment: Payment | null, defaults?: { companyId?: number; projectId?: number | null; invoiceId?: number; amount?: number }) => setOpen({ kind: "payment", payment, defaults }),
     seller: () => setOpen({ kind: "seller" }),
+    pdf: (invoice: Invoice) => setOpen({ kind: "pdf", invoice }),
     contract: (project: Ref) => setOpen({ kind: "contract", project }),
   };
 }
@@ -66,7 +69,7 @@ export function InvoiceTable({ invoices, api, showCompany = true }: { invoices: 
       <td><button type="button" className="inline-link money-number" dir="ltr" onClick={() => api.invoice(i)}>{i.number}</button></td><td>{i.kind}</td>
       {showCompany && <td>{i.companyName}{i.projectName ? <small className="hours-company"> · {i.projectName}</small> : null}</td>}
       <td>{formatDate(i.issueDate)}</td><td className="cp-num">{formatRial(i.totals.payable)}</td><td className="cp-num">{i.status === "باطل" || i.status === "پیش‌نویس" ? "—" : formatRial(i.totals.remaining)}</td><td><Chip status={i.status} /></td>
-      <td className="hours-actions"><a className="icon-button tiny" data-tip="PDF" href={`/api/invoice/${i.id}?pdf=1`} target="_blank" rel="noreferrer"><FileText size={15} /></a>{i.status === "پیش‌نویس" && <button className="icon-button tiny danger-on-hover" data-tip="حذف پیش‌نویس" onClick={() => api.removeInvoice(i)}><Trash2 size={15} /></button>}</td>
+      <td className="hours-actions"><button className="icon-button tiny" data-tip="مشاهدهٔ PDF" onClick={() => api.pdf(i)}><FileText size={15} /></button>{i.status === "پیش‌نویس" && <button className="icon-button tiny danger-on-hover" data-tip="حذف پیش‌نویس" onClick={() => api.removeInvoice(i)}><Trash2 size={15} /></button>}</td>
     </tr>)}
   </tbody></table></div>;
 }
