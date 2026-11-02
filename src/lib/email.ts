@@ -7,7 +7,13 @@ export type Attachment = { filename: string; content: Buffer; contentType?: stri
 type Mail = { to: string | string[]; cc?: string | string[]; subject: string; html: string; text?: string; replyTo?: string; bcc?: string | string[]; attachments?: Attachment[] };
 
 export const mailConfigured = () => !!(process.env.SMTP_USER && process.env.SMTP_PASS);
-export const appUrl = () => (process.env.APP_URL || "http://localhost:3000").replace(/\/$/, "");
+// Links in client emails must be public https URLs: Exchange/OWA users cannot open localhost. Env values that are unset or point at a local/private host fall back to production.
+const PUBLIC_APP_URL = "https://crm.dailyrecipeboxx.com";
+const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(url);
+export const appUrl = () => {
+  const configured = (process.env.APP_URL || "").trim().replace(/\/$/, "");
+  return configured && !isLocalUrl(configured) ? configured : PUBLIC_APP_URL;
+};
 export const ownerEmail = () => process.env.OWNER_EMAIL || process.env.SMTP_USER || "";
 
 let transport: Transporter | undefined;
@@ -39,25 +45,37 @@ export async function notifyOwner(subject: string, html: string) {
 
 export const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
-/** Minimal RTL email shell with inline styles (email clients ignore most CSS). */
-export function layout(title: string, body: string) {
-  return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;700&display=swap" rel="stylesheet">
-<style>@font-face{font-family:"Vazirmatn";font-weight:100 900;src:url(${appUrl()}/api/font) format("woff2")}
-body,td,div,p,li,h1,h3,a,b{font-family:"Vazirmatn",Tahoma,Arial,sans-serif}</style></head>
-<body style="margin:0;background:${C.bg};padding:24px 12px;font-family:'Vazirmatn',Tahoma,Arial,sans-serif;color:${C.text};direction:rtl;text-align:right">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;margin:0 auto"><tr><td>
-<div style="padding:0 4px 12px"><img src="${appUrl()}/brand/email-logo.png" alt="${esc(BRAND.name)}" height="40" style="height:40px;vertical-align:middle;border:0"> <span style="font-size:15px;font-weight:700;color:${C["brand-ink"]};vertical-align:middle;font-family:Manrope,Arial,sans-serif;padding:0 8px">${esc(BRAND.name)}</span></div>
-<div style="background:#ffffff;border:1px solid ${C.border};border-radius:14px;padding:24px 22px;line-height:2;font-size:14px">
-<h1 style="margin:0 0 12px;font-size:18px;color:${C.text}">${esc(title)}</h1>
-${body}
-</div>
-<div style="font-size:12px;color:${C["text-muted"]};padding:14px 6px">این ایمیل را ${esc(BRAND.name)} فرستاده است.</div>
-</td></tr></table></body></html>`;
+// Exchange / Outlook Web rules (.claude/rules/email-exchange-compat.mdc): boxes are single-cell tables (no div cards, no border-radius),
+// dir="rtl" + direction/text-align inline on every element, inline styles only, a safe font stack, absolute public links, PNG logo.
+export const FONT = "Tahoma,Arial,sans-serif";
+export const RTL = `direction:rtl;text-align:right;font-family:${FONT};`;
+
+/** Highlighted block (note, activity card, warning): a one-cell table, which OWA renders reliably. */
+export function box(inner: string, opts: { bg?: string; border?: string; margin?: string } = {}) {
+  const bg = opts.bg ?? C.bg;
+  return `<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:${opts.margin ?? "10px 0"};border-collapse:collapse"><tr><td dir="rtl" bgcolor="${bg}" style="${RTL}background-color:${bg};${opts.border ? `border:1px solid ${opts.border};` : ""}padding:10px 14px;line-height:1.9;font-size:14px">${inner}</td></tr></table>`;
 }
 
+/** Minimal RTL email shell: nested tables + inline styles only. */
+export function layout(title: string, body: string) {
+  return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body dir="rtl" style="margin:0;padding:0;background-color:${C.bg};${RTL}color:${C.text}">
+<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.bg}" style="background-color:${C.bg}"><tr><td dir="rtl" align="center" style="padding:24px 12px;${RTL}">
+<table role="presentation" dir="rtl" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;margin:0 auto"><tr><td dir="rtl" style="${RTL}">
+<table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px"><tr>
+<td dir="rtl" style="${RTL}padding:0 4px"><img src="${appUrl()}/brand/email-logo.png" alt="${esc(BRAND.name)}" width="40" height="40" style="display:block;border:0;width:40px;height:40px"></td>
+<td dir="rtl" style="${RTL}padding:0 8px;font-size:15px;font-weight:bold;color:${C["brand-ink"]}">${esc(BRAND.name)}</td></tr></table>
+<table role="presentation" dir="rtl" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse"><tr><td dir="rtl" bgcolor="#ffffff" style="${RTL}background-color:#ffffff;border:1px solid ${C.border};padding:24px 22px;line-height:2;font-size:14px">
+<h1 style="margin:0 0 12px;font-size:18px;${RTL}color:${C.text}">${esc(title)}</h1>
+${body}
+</td></tr></table>
+<p style="margin:0;${RTL}font-size:12px;color:${C["text-muted"]};padding:14px 6px">این ایمیل را ${esc(BRAND.name)} فرستاده است.</p>
+</td></tr></table></td></tr></table></body></html>`;
+}
+
+/** Bulletproof button: the colour lives on the <td>, so Outlook keeps it. */
 export const button = (href: string, label: string) =>
-  `<p style="margin:22px 0"><a href="${esc(href)}" style="background:${C["brand-primary"]};color:${C["on-brand"]};text-decoration:none;padding:11px 22px;border-radius:10px;font-weight:700;display:inline-block">${esc(label)}</a></p>`;
+  `<table role="presentation" dir="rtl" cellpadding="0" cellspacing="0" border="0" style="margin:22px 0"><tr><td dir="rtl" bgcolor="${C["brand-primary"]}" style="background-color:${C["brand-primary"]};padding:11px 22px"><a href="${esc(href)}" style="color:${C["on-brand"]};text-decoration:none;font-weight:bold;font-family:${FONT};display:inline-block">${esc(label)}</a></td></tr></table>`;
 
 export async function sendLoginEmail(to: string, name: string, token: string) {
   const link = `${appUrl()}/api/client/verify?token=${encodeURIComponent(token)}`;

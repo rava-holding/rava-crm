@@ -20,6 +20,9 @@ Whenever a new feature, entity, field or capability is added to the web app, add
 - Loader = `<Loader />` (rava-inline), no generic spinners. No native `title=`: use `data-tip` (tooltip). Rules: `.claude/rules/rava-visual-identity.mdc`.
 - MCP server/command name is `rava-crm` (`/rava-crm`); infra names (`/opt/crm`, `crm.service`, crm.dailyrecipeboxx.com) intentionally unchanged.
 
+## Email (Exchange / Outlook Web)
+Report and login emails are opened in Exchange/OWA by clients (e.g. Yektanet), not just Gmail. Before changing `src/lib/email.ts` / `weekly.ts` or sending any email, read `.claude/rules/email-exchange-compat.mdc`: table-based boxes (no `div` cards), `dir="rtl"` on every element, inline styles only, Jalali dates as `۱۰ آبان ۱۴۰۵` (never slash dates), absolute non-localhost links, PNG logo, always a plain-text part, and send a review copy to the owner and open it in OWA before any client send.
+
 ## Other conventions
 - UI text and replies to the user are in Persian; dates shown in Shamsi (`src/lib/dates.ts`).
 - Dark mode: neutral graphite tokens in `globals.css`; check WCAG contrast for new colors.
