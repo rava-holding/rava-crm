@@ -8,7 +8,7 @@ import gregorian_en from "react-date-object/locales/gregorian_en";
 import { X } from "lucide-react";
 import { addDaysISO } from "@/lib/dates";
 
-const shortcuts = [{ label: "امروز", days: 0 }, { label: "فردا", days: 1 }, { label: "هفته بعد", days: 7 }];
+const shortcuts = [{ label: "امروز", days: 0 }, { label: "فردا", days: 1 }, { label: "۲ روز بعد", days: 2 }, { label: "هفته بعد", days: 7 }];
 
 /** Shamsi date picker; value/onChange use Gregorian "YYYY-MM-DD" like the database. */
 export function JalaliDateInput({ value, onChange, withShortcuts = false }: { value: string; onChange: (value: string) => void; withShortcuts?: boolean }) {

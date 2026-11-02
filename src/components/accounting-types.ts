@@ -14,9 +14,10 @@ export type Invoice = {
   lines: InvoiceLine[]; deductions: InvoiceDeduction[]; totals: InvoiceTotals;
 };
 export type Payment = { id: number; companyId: number; projectId: number | null; invoiceId: number | null; paidOn: string; amount: number; method: string; reference: string; note: string; companyName: string; invoiceNumber: string };
+export type ReceivedItem = { id: number; companyId: number; projectId: number | null; projectName: string; receivedOn: string; kind: string; title: string; quantity: number; unitPrice: number; total: number; url: string; note: string; companyName: string };
 type BalanceRow = { projectId: number | null; contractAmount: number | null; invoiced: number; payable: number; held: number; received: number; dueNow: number; leftOnContract: number | null };
-export type Balance = BalanceRow & { companyId: number; companyName: string; drafts: number; projects: (BalanceRow & { name: string })[] };
-export type AccountingData = { seller: Seller; milestones: Milestone[]; invoices: Invoice[]; payments: Payment[]; balances: Balance[] };
+export type Balance = BalanceRow & { companyId: number; companyName: string; receivedInKind: number; drafts: number; projects: (BalanceRow & { name: string })[] };
+export type AccountingData = { seller: Seller; milestones: Milestone[]; invoices: Invoice[]; payments: Payment[]; receivedItems: ReceivedItem[]; balances: Balance[] };
 export type Ref = { id: number; name: string; companyId?: number | null; contractAmount?: number | null; contractTitle?: string };
 
 /** POSTs an action to /api/crm; throws with the server's Persian message on failure. */

@@ -6,8 +6,8 @@ import { ArrowLeft, ArrowRight, Ban, CheckCircle2, Download, ExternalLink, FileT
 import { Select } from "@/components/Select";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
 import { MoneyInput } from "@/components/MoneyInput";
-import { crmAction, STATUS_CHIP, type Invoice, type InvoiceDeduction, type InvoiceLine, type Milestone, type Payment, type Ref, type Seller } from "@/components/accounting-types";
-import { INVOICE_KINDS, PAYMENT_METHODS, SELLER_KINDS } from "@/lib/constants";
+import { crmAction, STATUS_CHIP, type Invoice, type InvoiceDeduction, type InvoiceLine, type Milestone, type Payment, type ReceivedItem, type Ref, type Seller } from "@/components/accounting-types";
+import { INVOICE_KINDS, PAYMENT_METHODS, RECEIVED_KINDS, SELLER_KINDS } from "@/lib/constants";
 import { formatDate, todayISO } from "@/lib/dates";
 import { formatRial, formatToman, invoiceTotals } from "@/lib/money";
 
@@ -233,6 +233,42 @@ export function PaymentModal({ payment, defaults, companies, projects, invoices,
       <label className="field"><span>یادداشت</span><textarea rows={2} value={note} onChange={e => setNote(e.target.value)} /></label>
       {error && <p className="weekly-warn">{error}</p>}
       <div className="modal-actions"><button type="button" className="button-secondary" onClick={onClose}>انصراف</button><button type="submit" disabled={busy || !companyId || amount === ""} className="button-primary">{busy ? "در حال ذخیره..." : "ثبت"} <ArrowLeft size={17} /></button></div>
+    </form>
+  </Shell>;
+}
+
+/* ---------- received goods & services (barter) ---------- */
+
+export function ReceivedModal({ item, defaults, companies, projects, onClose, onSaved }: { item: ReceivedItem | null; defaults?: { companyId?: number; projectId?: number }; companies: Ref[]; projects: Ref[]; onClose: () => void; onSaved: Saved }) {
+  const onlyProject = (cid: string) => { const ps = projects.filter(p => String(p.companyId) === cid); return ps.length === 1 ? String(ps[0].id) : ""; };
+  const [companyId, setCompanyId] = useState(String(item?.companyId ?? defaults?.companyId ?? ""));
+  const [projectId, setProjectId] = useState(item ? String(item.projectId ?? "") : String(defaults?.projectId ?? onlyProject(String(defaults?.companyId ?? ""))));
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [kind, setKind] = useState(item?.kind ?? "کالا");
+  const [quantity, setQuantity] = useState(String(item?.quantity ?? 1));
+  const [unitPrice, setUnitPrice] = useState<number | "">(item?.unitPrice ?? "");
+  const [receivedOn, setReceivedOn] = useState(item?.receivedOn ?? todayISO());
+  const [url, setUrl] = useState(item?.url ?? "");
+  const [note, setNote] = useState(item?.note ?? "");
+  const { busy, error, run } = useSubmit(onSaved);
+  const qty = Math.max(1, Math.floor(Number(quantity)) || 1);
+  return <Shell eyebrow="حساب‌ها" title={item ? "ویرایش دریافتی کالا/خدمت" : "ثبت دریافت کالا یا خدمت"} onClose={onClose}>
+    <form className="modal-form" onSubmit={e => { e.preventDefault(); void run(async () => {
+      const body = { companyId: Number(companyId) || 0, projectId: Number(projectId) || null, title, kind, quantity: qty, unitPrice, receivedOn, url, note };
+      if (item) await crmAction("receivedItem.update", { id: item.id, ...body }); else await crmAction("receivedItem.create", body);
+      return item ? "ویرایش شد" : "دریافتی ثبت شد";
+    }); }}>
+      <p className="money-note">کالا یا خدمتی که از شرکت طرف تهاتر گرفته‌اید (نه پول). مبلغ هر واحد را به ریال وارد کنید.</p>
+      <label className="field"><span>از شرکت *</span><Select required searchable value={companyId} onChange={v => { setCompanyId(v); setProjectId(onlyProject(v)); }} options={companies.map(c => ({ value: String(c.id), label: c.name }))} placeholder="انتخاب شرکت" /></label>
+      <label className="field"><span>پروژه</span><Select value={projectId} onChange={setProjectId} options={[{ value: "", label: "بدون پروژه" }, ...projects.filter(p => String(p.companyId) === companyId).map(p => ({ value: String(p.id), label: p.name }))]} /></label>
+      <div className="form-row"><label className="field"><span>عنوان *</span><input required placeholder="مثلاً دسته بازی هیسکا HR-73" value={title} onChange={e => setTitle(e.target.value)} /></label><label className="field"><span>نوع</span><Select value={kind} onChange={setKind} options={opts(RECEIVED_KINDS)} /></label></div>
+      <div className="form-row"><label className="field"><span>تعداد</span><input inputMode="numeric" dir="ltr" value={quantity} onChange={e => setQuantity(e.target.value.replace(/\D/g, ""))} /></label><label className="field"><span>قیمت هر واحد (ریال) *</span><MoneyInput required value={unitPrice} onChange={setUnitPrice} /></label></div>
+      {unitPrice !== "" && unitPrice > 0 && qty > 1 && <p className="money-note">جمع: {formatRial(unitPrice * qty)} ریال ({formatToman(unitPrice * qty)} تومان)</p>}
+      <div className="field"><span>تاریخ دریافت</span><JalaliDateInput value={receivedOn} onChange={setReceivedOn} withShortcuts /></div>
+      <label className="field"><span>لینک محصول (اختیاری)</span><input dir="ltr" placeholder="https://..." value={url} onChange={e => setUrl(e.target.value)} /></label>
+      <label className="field"><span>یادداشت</span><textarea rows={2} value={note} onChange={e => setNote(e.target.value)} /></label>
+      {error && <p className="weekly-warn">{error}</p>}
+      <div className="modal-actions"><button type="button" className="button-secondary" onClick={onClose}>انصراف</button><button type="submit" disabled={busy || !companyId || !title.trim() || unitPrice === ""} className="button-primary">{busy ? "در حال ذخیره..." : "ثبت"} <ArrowLeft size={17} /></button></div>
     </form>
   </Shell>;
 }

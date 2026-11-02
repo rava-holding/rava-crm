@@ -9,4 +9,5 @@ export const INVOICE_KINDS = ["پیش‌فاکتور", "فاکتور"] as const;
 // پیش‌نویس can still be edited; صادرشده freezes the content (only the status changes after that).
 export const INVOICE_STATUSES = ["پیش‌نویس", "صادرشده", "پرداخت‌شده", "باطل"] as const;
 export const PAYMENT_METHODS = ["واریز", "چک", "نقد"] as const;
+export const RECEIVED_KINDS = ["کالا", "خدمات"] as const; // what we get from a barter partner
 export const SELLER_KINDS = ["حقیقی", "حقوقی"] as const;

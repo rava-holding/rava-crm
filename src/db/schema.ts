@@ -78,6 +78,14 @@ export const followups = pgTable("followups", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
+// Internal, timestamped log on a follow-up ("called them, they'll answer Sunday"). Never shown to the client.
+export const followupComments = pgTable("followup_comments", {
+  id: serial("id").primaryKey(),
+  followupId: integer("followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),
+  body: text("body").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const files = pgTable("files", {
   id: serial("id").primaryKey(),
   projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
@@ -249,6 +257,21 @@ export const invoiceDeductions = pgTable("invoice_deductions", {
   // Held by the buyer and paid back later (e.g. after the social-security clearance).
   refundable: boolean("refundable").notNull().default(true),
   sort: integer("sort").notNull().default(0),
+});
+
+// Barter: goods or services we RECEIVE from a company (e.g. gamepads from Tribune), in rials. total = quantity × unitPrice.
+export const receivedItems = pgTable("received_items", {
+  id: serial("id").primaryKey(),
+  companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  receivedOn: text("received_on").notNull(),
+  kind: text("kind").notNull().default("کالا"),
+  title: text("title").notNull(),
+  quantity: integer("quantity").notNull().default(1),
+  unitPrice: rial("unit_price").notNull(),
+  url: text("url").notNull().default(""),
+  note: text("note").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
 export const payments = pgTable("payments", {

@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { activities, clientUsers, companies, contacts, files, followups, invoices, payments, projects, timeEntries } from "@/db/schema";
+import { activities, clientUsers, companies, contacts, files, followups, followupComments, invoices, payments, projects, receivedItems, timeEntries } from "@/db/schema";
 import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
@@ -31,15 +31,16 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 /* ---------- reads ---------- */
 
 export async function getAll() {
-  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows] = await Promise.all([
+  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows] = await Promise.all([
     db.select().from(companies).orderBy(asc(companies.name)),
     db.select().from(projects).orderBy(asc(projects.id)),
     db.select().from(contacts).orderBy(desc(contacts.createdAt), desc(contacts.id)),
     db.select().from(activities).orderBy(desc(activities.createdAt), desc(activities.id)),
     db.select().from(followups).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
     db.select(fileMeta).from(files).orderBy(desc(files.createdAt), desc(files.id)),
+    db.select().from(followupComments).orderBy(desc(followupComments.createdAt), desc(followupComments.id)),
   ]);
-  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows };
+  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows };
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {
@@ -271,6 +272,16 @@ export async function createFollowup(input: Input) {
 export async function updateFollowup(id: number, input: Input) {
   return one(db.update(followups).set(await followupValues(input, true)).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
 }
+export async function listFollowupComments(followupId: number) {
+  return db.select().from(followupComments).where(eq(followupComments.followupId, followupId)).orderBy(desc(followupComments.createdAt), desc(followupComments.id));
+}
+export async function addFollowupComment(followupId: number, input: Input) {
+  const body = text(input.body);
+  if (!body) throw new CrmError("متن یادداشت خالی است.");
+  const [exists] = await db.select({ id: followups.id }).from(followups).where(eq(followups.id, followupId));
+  if (!exists) throw new CrmError("پیگیری پیدا نشد.");
+  return one(db.insert(followupComments).values({ followupId, body }).returning(), "ثبت یادداشت ممکن نشد.");
+}
 export async function setFollowupDone(id: number, isDone: boolean) {
   return one(db.update(followups).set({ isDone, completedAt: isDone ? new Date() : null }).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
 }
@@ -284,7 +295,7 @@ export async function createFile(input: Input) {
   return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
-const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files, invoice: invoices, payment: payments };
+const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, followupComment: followupComments, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems };
 export type Kind = keyof typeof tables;
 export async function remove(kind: Kind, id: number) {
   const table = tables[kind];

@@ -1,15 +1,15 @@
 import { db } from "@/db";
-import { companies, invoiceDeductions, invoiceLines, invoices, paymentMilestones, payments, projects, sellerProfile, type InvoiceParty } from "@/db/schema";
+import { companies, invoiceDeductions, invoiceLines, invoices, paymentMilestones, payments, projects, receivedItems, sellerProfile, type InvoiceParty } from "@/db/schema";
 import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
 import { CrmError, date, has, number, one, oneOf, text, type Input } from "@/lib/crm";
-import { INVOICE_KINDS, INVOICE_STATUSES, PAYMENT_METHODS, SELLER_KINDS } from "@/lib/constants";
+import { INVOICE_KINDS, INVOICE_STATUSES, PAYMENT_METHODS, RECEIVED_KINDS, SELLER_KINDS } from "@/lib/constants";
 import { todayISO, toJalaliISO } from "@/lib/dates";
 import { invoiceTotals, parseAmount } from "@/lib/money";
 
 // Accounting: contract installments, pre-invoices/invoices, payments and balances. Used by /api/crm, /api/invoice and MCP.
 // Every amount is in rials.
 
-export { INVOICE_KINDS, INVOICE_STATUSES, PAYMENT_METHODS, SELLER_KINDS };
+export { INVOICE_KINDS, INVOICE_STATUSES, PAYMENT_METHODS, RECEIVED_KINDS, SELLER_KINDS };
 
 const DRAFT = "پیش‌نویس", ISSUED = "صادرشده", PAID = "پرداخت‌شده", VOID = "باطل";
 
@@ -347,6 +347,44 @@ export async function listPayments(filter: { companyId?: number; projectId?: num
   return rows.map(r => ({ ...r.payment, companyName: r.companyName, invoiceNumber: r.invoiceNumber ?? "" }));
 }
 
+/* ---------- received goods & services (barter) ---------- */
+
+async function receivedValues(input: Input, partial: boolean) {
+  const v: Partial<typeof receivedItems.$inferInsert> = {};
+  if (!partial || has(input, "companyId") || has(input, "projectId")) {
+    const projectId = number(input.projectId) || null;
+    const project = projectId ? await one(db.select().from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.") : null;
+    const companyId = number(input.companyId) || project?.companyId || 0;
+    if (!companyId) throw new CrmError("شرکت طرف تهاتر را مشخص کنید.");
+    await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+    if (project && project.companyId !== companyId) throw new CrmError("پروژه متعلق به این شرکت نیست.");
+    Object.assign(v, { companyId, projectId });
+  }
+  if (!partial || has(input, "title")) { v.title = text(input.title); if (!v.title) throw new CrmError("عنوان کالا یا خدمت الزامی است."); }
+  if (!partial || has(input, "kind")) v.kind = oneOf(RECEIVED_KINDS, input.kind, "کالا");
+  if (!partial || has(input, "quantity")) { const q = number(input.quantity ?? 1); if (!Number.isInteger(q) || q < 1) throw new CrmError("تعداد باید عدد صحیح مثبت باشد."); v.quantity = q; }
+  if (!partial || has(input, "unitPrice")) v.unitPrice = amount(input.unitPrice, "قیمت واحد");
+  if (!partial || has(input, "receivedOn")) v.receivedOn = date(input.receivedOn) || todayISO();
+  for (const key of ["url", "note"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  return v;
+}
+export async function addReceivedItem(input: Input) {
+  return one(db.insert(receivedItems).values(await receivedValues(input, false) as typeof receivedItems.$inferInsert).returning(), "ثبت ممکن نشد.");
+}
+export async function updateReceivedItem(id: number, input: Input) {
+  return one(db.update(receivedItems).set(await receivedValues(input, true)).where(eq(receivedItems.id, id)).returning(), "مورد پیدا نشد.");
+}
+export async function listReceivedItems(filter: { companyId?: number; projectId?: number } = {}) {
+  const c = [];
+  if (filter.companyId) c.push(eq(receivedItems.companyId, filter.companyId));
+  if (filter.projectId) c.push(eq(receivedItems.projectId, filter.projectId));
+  const rows = await db.select({ item: receivedItems, companyName: companies.name, projectName: projects.name }).from(receivedItems)
+    .innerJoin(companies, eq(receivedItems.companyId, companies.id)).leftJoin(projects, eq(receivedItems.projectId, projects.id))
+    .where(c.length ? and(...c) : undefined)
+    .orderBy(desc(receivedItems.receivedOn), desc(receivedItems.id));
+  return rows.map(r => ({ ...r.item, total: r.item.quantity * r.item.unitPrice, companyName: r.companyName, projectName: r.projectName ?? "" }));
+}
+
 /* ---------- balances ---------- */
 
 /**
@@ -354,11 +392,12 @@ export async function listPayments(filter: { companyId?: number; projectId?: num
  * keeps back (refundable deductions), what was received, what is due now on issued invoices, and what is left on the contract.
  */
 export async function balances(companyId?: number) {
-  const [companyRows, projectRows, invoiceRows, paymentRows] = await Promise.all([
+  const [companyRows, projectRows, invoiceRows, paymentRows, receivedRows] = await Promise.all([
     db.select().from(companies).where(companyId ? eq(companies.id, companyId) : undefined).orderBy(asc(companies.name)),
     db.select().from(projects).where(companyId ? eq(projects.companyId, companyId) : undefined),
     listInvoices({ companyId }),
     db.select().from(payments).where(companyId ? eq(payments.companyId, companyId) : undefined),
+    listReceivedItems({ companyId }),
   ]);
   const live = invoiceRows.filter(i => i.status === ISSUED || i.status === PAID);
   const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
@@ -374,19 +413,21 @@ export async function balances(companyId?: number) {
     const projectsOut = cp.filter(p => p.contractAmount !== null || ci.some(i => i.projectId === p.id) || cpay.some(x => x.projectId === p.id))
       .map(p => ({ name: p.name, ...row(p.id, p.contractAmount, ci.filter(i => i.projectId === p.id), cpay.filter(x => x.projectId === p.id)) }));
     const total = row(null, cp.some(p => p.contractAmount !== null) ? sum(cp.map(p => p.contractAmount ?? 0)) : null, ci, cpay);
-    return { companyId: c.id, companyName: c.name, ...total, projects: projectsOut, drafts: invoiceRows.filter(i => i.companyId === c.id && i.status === DRAFT).length };
-  }).filter(b => b.contractAmount !== null || b.invoiced || b.received || b.drafts);
+    const receivedInKind = sum(receivedRows.filter(r => r.companyId === c.id).map(r => r.total));
+    return { companyId: c.id, companyName: c.name, ...total, receivedInKind, projects: projectsOut, drafts: invoiceRows.filter(i => i.companyId === c.id && i.status === DRAFT).length };
+  }).filter(b => b.contractAmount !== null || b.invoiced || b.received || b.receivedInKind || b.drafts);
 }
 
 /* ---------- everything for the web app ---------- */
 
 export async function getAccountingData() {
-  const [seller, milestones, invoiceRows, paymentRows, balanceRows] = await Promise.all([
+  const [seller, milestones, invoiceRows, paymentRows, receivedRows, balanceRows] = await Promise.all([
     getSeller(),
     db.select().from(paymentMilestones).orderBy(asc(paymentMilestones.projectId), asc(paymentMilestones.sort), asc(paymentMilestones.id)),
     listInvoices(),
     listPayments(),
+    listReceivedItems(),
     balances(),
   ]);
-  return { seller, milestones, invoices: invoiceRows, payments: paymentRows, balances: balanceRows };
+  return { seller, milestones, invoices: invoiceRows, payments: paymentRows, receivedItems: receivedRows, balances: balanceRows };
 }

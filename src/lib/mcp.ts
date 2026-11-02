@@ -63,9 +63,10 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
 - Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use: reuse them instead of inventing variants.
-- Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it.
+- Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it. Each follow-up also has an internal comment log (add_followup_comment / list_followup_comments, never shown to the client): when the user says they followed up on something, add a comment and move its dueDate with update_followup.
 - Clients sign in with their email (invite_client_user). Some companies are flagged approvalNotRequired (no monthly approval needed; set via create_company/update_company). Otherwise approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - Accounting (حساب‌ها, internal only: nothing here is shown to or emailed to the client). Every amount is in RIALS (1 toman = 10 rials); convert when the user speaks in toman. A project can have a contract amount and installments (set_project_contract, e.g. 20/45/35%); create_invoice_from_milestone turns an installment into a draft pre-invoice with license and services lines and, by default, a 5% social-security (ماده ۳۸) deduction on the services share (insurancePercent=0 turns it off). create_invoice builds any other pre-invoice/invoice. Invoices start as پیش‌نویس (editable) and update_invoice with status صادرشده issues them, which locks the content and freezes the seller/buyer details; after that only the status changes (پرداخت‌شده, باطل). Issuing needs the seller profile (get_seller_profile / update_seller_profile) and ideally the buyer's legal fields on the company (legalName, nationalId, economicCode, registrationNo, postalCode, invoicePrefix). Numbers look like AVK-1405-001 (company prefix, Jalali year, sequence). record_payment logs money received (optionally against an invoice; an issued invoice turns پرداخت‌شده when fully paid). get_balances shows per company/project: contract, invoiced, received, held deductions, due now and left on the contract. get_invoice returns pdfPath: the PDF opens at the app URL + pdfPath for the signed-in owner.
+- Barter: goods/services we RECEIVE from a partner company (e.g. Tribune / کوشا کیانوش) are logged with record_received_item (rials per unit × quantity), separate from money payments; list_received_items reads them and get_balances shows receivedInKind per company.
 - There are no delete tools; tell the user to delete from the web app if needed.`;
 
 export const mcpHandler = createMcpHandler(server => {
@@ -170,6 +171,16 @@ export const mcpHandler = createMcpHandler(server => {
     description: "List follow-ups (to-dos). scope: open (default), overdue, today, upcoming (next 7 days), done, all. Optionally only for one project.",
     inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all"]).optional(), projectId: id.optional(), ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = our tasks, client = tasks waiting on the client") }), annotations: readOnly,
   }, ({ scope, projectId, ownerSide }) => run(() => crm.listFollowups(scope, projectId, ownerSide)));
+
+  server.registerTool("list_followup_comments", {
+    title: "List follow-up comments", description: "The internal, timestamped comment log of one follow-up (newest first), e.g. what happened on each follow-up attempt. Never shown to the client.",
+    inputSchema: z.object({ followupId: id }), annotations: readOnly,
+  }, ({ followupId }) => run(() => crm.listFollowupComments(followupId)));
+
+  server.registerTool("add_followup_comment", {
+    title: "Add follow-up comment", description: "Append an internal comment to a follow-up (e.g. \"پیگیری کردم، گفتند تا یکشنبه جواب می‌دهند\"). To reschedule, also call update_followup with a new dueDate. Never shown to the client.",
+    inputSchema: z.object({ followupId: id, body: z.string().min(1) }), annotations: write,
+  }, ({ followupId, body }) => run(() => crm.addFollowupComment(followupId, { body })));
 
   server.registerTool("create_followup", {
     title: "Create follow-up", description: "Create a follow-up (next step / to-do) for a project.",
@@ -384,6 +395,21 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Update payment", description: "Change a recorded payment. Only the fields you pass change. Deleting is done in the web app.",
     inputSchema: z.object({ paymentId: id, amount: amountArg.optional(), companyId: id.optional(), projectId: id.optional(), invoiceId: id.optional(), paidOn: dateArg.optional(), method: z.enum(accounting.PAYMENT_METHODS).optional(), reference: z.string().optional(), note: z.string().optional() }), annotations: write,
   }, ({ paymentId, ...args }) => run(() => accounting.updatePayment(paymentId, args)));
+
+  server.registerTool("record_received_item", {
+    title: "Record received goods/services", description: "Log goods (کالا) or services (خدمات) we RECEIVED from a barter partner company (e.g. Tribune), not money. unitPrice is in RIALS (toman × 10) per unit; total = quantity × unitPrice. Put a product link in url.",
+    inputSchema: z.object({ companyId: id, projectId: id.optional().describe("The barter project, if any"), title: z.string().min(1), kind: z.enum(accounting.RECEIVED_KINDS).optional(), quantity: z.number().int().min(1).optional().describe("Default 1"), unitPrice: amountArg, receivedOn: dateArg.optional().describe("Defaults to today"), url: z.string().optional(), note: z.string().optional() }), annotations: write,
+  }, args => run(() => accounting.addReceivedItem(args)));
+
+  server.registerTool("update_received_item", {
+    title: "Update received goods/services", description: "Change a recorded received item. Only the fields you pass change. Deleting is done in the web app.",
+    inputSchema: z.object({ itemId: id, companyId: id.optional(), projectId: id.optional(), title: z.string().optional(), kind: z.enum(accounting.RECEIVED_KINDS).optional(), quantity: z.number().int().min(1).optional(), unitPrice: amountArg.optional(), receivedOn: dateArg.optional(), url: z.string().optional(), note: z.string().optional() }), annotations: write,
+  }, ({ itemId, ...args }) => run(() => accounting.updateReceivedItem(itemId, args)));
+
+  server.registerTool("list_received_items", {
+    title: "List received goods/services", description: "Goods and services received from barter partners (with total per row), newest first, optionally for one company. get_balances also returns receivedInKind per company.",
+    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional() }), annotations: readOnly,
+  }, args => run(() => accounting.listReceivedItems(args)));
 
   server.registerTool("list_payments", {
     title: "List payments", description: "Payments received, newest first, optionally for one company, project or invoice.",

@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import { BadgeCheck, FilePlus2, FileText, Landmark, Pencil, Plus, Receipt, Trash2, Wallet } from "lucide-react";
+import { BadgeCheck, ExternalLink, FilePlus2, FileText, Gift, Landmark, Pencil, Plus, Receipt, Trash2, Wallet } from "lucide-react";
 import { Select } from "@/components/Select";
-import { ContractModal, InvoiceModal, PaymentModal, PdfModal, SellerModal } from "@/components/AccountingModals";
-import { crmAction, STATUS_CHIP, type AccountingData, type Invoice, type Payment, type Ref } from "@/components/accounting-types";
+import { ContractModal, InvoiceModal, PaymentModal, PdfModal, ReceivedModal, SellerModal } from "@/components/AccountingModals";
+import { crmAction, STATUS_CHIP, type AccountingData, type Invoice, type Payment, type ReceivedItem, type Ref } from "@/components/accounting-types";
 import { INVOICE_STATUSES } from "@/lib/constants";
 import { digits, formatDate } from "@/lib/dates";
 import { formatRial, formatToman } from "@/lib/money";
@@ -12,6 +12,7 @@ import { formatRial, formatToman } from "@/lib/money";
 type Open =
   | { kind: "invoice"; invoice: Invoice | null; defaults?: { companyId?: number; projectId?: number } }
   | { kind: "payment"; payment: Payment | null; defaults?: { companyId?: number; projectId?: number | null; invoiceId?: number; amount?: number } }
+  | { kind: "received"; item: ReceivedItem | null; defaults?: { companyId?: number; projectId?: number } }
   | { kind: "seller" }
   | { kind: "contract"; project: Ref }
   | { kind: "pdf"; invoice: Invoice; fromInvoice?: boolean }
@@ -27,6 +28,7 @@ export function useAccounting(data: AccountingData, companies: Ref[], projects: 
   const fresh = (id: number) => data.invoices.find(i => i.id === id) ?? null;
   const element = !open ? null
     : open.kind === "seller" ? <SellerModal seller={data.seller} onClose={() => setOpen(null)} onSaved={saved} />
+    : open.kind === "received" ? <ReceivedModal key={open.item?.id ?? "new"} item={open.item} defaults={open.defaults} companies={companies} projects={projects} onClose={() => setOpen(null)} onSaved={saved} />
     : open.kind === "pdf" ? <PdfModal invoice={open.invoice} onClose={() => setOpen(null)} onBack={open.fromInvoice ? () => setOpen({ kind: "invoice", invoice: open.invoice }) : undefined} />
     : open.kind === "contract" ? <ContractModal project={open.project} milestones={data.milestones.filter(m => m.projectId === open.project.id)} onClose={() => setOpen(null)} onSaved={saved} />
     : open.kind === "invoice" ? <InvoiceModal key={open.invoice?.id ?? "new"} invoice={open.invoice ? fresh(open.invoice.id) ?? open.invoice : null} defaults={open.defaults} companies={companies} projects={projects} onClose={() => setOpen(null)} onSaved={saved} onPdf={inv => setOpen({ kind: "pdf", invoice: inv, fromInvoice: true })}
@@ -44,12 +46,17 @@ export function useAccounting(data: AccountingData, companies: Ref[], projects: 
     if (!window.confirm(`دریافتی ${formatRial(p.amount)} ریال حذف شود؟`)) return;
     try { await crmAction("payment.delete", { id: p.id }); onSaved("دریافتی حذف شد"); } catch (e) { onError(e instanceof Error ? e.message : "حذف ممکن نشد."); }
   }
+  async function removeReceived(r: ReceivedItem) {
+    if (!window.confirm(`«${r.title}» حذف شود؟`)) return;
+    try { await crmAction("receivedItem.delete", { id: r.id }); onSaved("حذف شد"); } catch (e) { onError(e instanceof Error ? e.message : "حذف ممکن نشد."); }
+  }
   async function removeInvoice(i: Invoice) {
     if (!window.confirm(`${i.kind} ${i.number} حذف شود؟ (پیشنهاد: به‌جای حذف، باطلش کنید)`)) return;
     try { await crmAction("invoice.delete", { id: i.id }); onSaved("حذف شد"); } catch (e) { onError(e instanceof Error ? e.message : "حذف ممکن نشد."); }
   }
   return {
-    element, fromMilestone, removePayment, removeInvoice,
+    element, fromMilestone, removePayment, removeInvoice, removeReceived,
+    received: (item: ReceivedItem | null, defaults?: { companyId?: number; projectId?: number }) => setOpen({ kind: "received", item, defaults }),
     invoice: (invoice: Invoice | null, defaults?: { companyId?: number; projectId?: number }) => setOpen({ kind: "invoice", invoice, defaults }),
     payment: (payment: Payment | null, defaults?: { companyId?: number; projectId?: number | null; invoiceId?: number; amount?: number }) => setOpen({ kind: "payment", payment, defaults }),
     seller: () => setOpen({ kind: "seller" }),
@@ -82,39 +89,56 @@ export function PaymentTable({ payments, api, showCompany = true }: { payments: 
   </tbody></table></div>;
 }
 
+export function ReceivedTable({ items, api, showCompany = true }: { items: ReceivedItem[]; api: AccountingApi; showCompany?: boolean }) {
+  if (!items.length) return <div className="empty-state"><div className="empty-icon"><Gift size={23} /></div><strong>دریافتی ثبت نشده</strong><p>کالا یا خدمتی که از طرف تهاتر گرفته‌اید را با «ثبت دریافت کالا/خدمت» وارد کنید.</p></div>;
+  return <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th>{showCompany && <th>از شرکت</th>}<th>عنوان</th><th>نوع</th><th>تعداد</th><th>قیمت واحد (ریال)</th><th>جمع (ریال)</th><th /></tr></thead><tbody>
+    {items.map(r => <tr key={r.id}><td>{formatDate(r.receivedOn)}</td>{showCompany && <td>{r.companyName}{r.projectName ? <small className="hours-company"> · {r.projectName}</small> : null}</td>}<td>{r.title}{r.note ? <small className="hours-company"> · {r.note}</small> : null}</td><td>{r.kind}</td><td className="cp-num">{digits(r.quantity)}</td><td className="cp-num">{formatRial(r.unitPrice)}</td><td className="cp-num">{formatRial(r.total)}</td>
+      <td className="hours-actions">{r.url && <a className="icon-button tiny" data-tip="لینک محصول" href={r.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /></a>}<button className="icon-button tiny" data-tip="ویرایش" onClick={() => api.received(r)}><Pencil size={15} /></button><button className="icon-button tiny danger-on-hover" data-tip="حذف" onClick={() => api.removeReceived(r)}><Trash2 size={15} /></button></td></tr>)}
+  </tbody></table></div>;
+}
+
 /** The «حساب‌ها» page: invoices, payments and balances. */
 export function AccountingSection({ data, companies, api }: { data: AccountingData; companies: Ref[]; api: AccountingApi }) {
-  const [tab, setTab] = useState<"invoices" | "payments" | "balances">("invoices");
+  const [tab, setTab] = useState<"invoices" | "payments" | "received" | "balances">("invoices");
   const [company, setCompany] = useState("");
   const [status, setStatus] = useState("");
   const invoices = data.invoices.filter(i => (!company || String(i.companyId) === company) && (!status || i.status === status));
   const payments = data.payments.filter(p => !company || String(p.companyId) === company);
+  const items = data.receivedItems.filter(r => !company || String(r.companyId) === company);
   const balances = data.balances.filter(b => !company || String(b.companyId) === company);
   const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
   const due = sum(balances.map(b => b.dueNow)), received = sum(balances.map(b => b.received)), held = sum(balances.map(b => b.held));
   const sellerMissing = !data.seller.name;
+  // A barter-only company (no invoices or payments, only received goods) opens on its received items instead of an empty invoice list.
+  function pickCompany(v: string) {
+    setCompany(v);
+    const id = Number(v);
+    if (id && !data.invoices.some(i => i.companyId === id) && !data.payments.some(p => p.companyId === id) && data.receivedItems.some(r => r.companyId === id)) setTab("received");
+  }
 
   return <>
     <div className="page-heading"><div><div className="eyebrow">حسابداری</div><h1>حساب‌ها</h1><p>قرارداد و اقساط، پیش‌فاکتور و فاکتور، دریافتی‌ها و ماندهٔ هر مشتری.</p></div>
-      <div className="pp-actions"><button className="button-secondary" onClick={api.seller}><Landmark size={17} /> مشخصات صادرکننده</button><button className="button-secondary" onClick={() => api.payment(null, { companyId: Number(company) || undefined })}><Wallet size={17} /> ثبت دریافتی</button><button className="button-primary" onClick={() => api.invoice(null, { companyId: Number(company) || undefined })}><FilePlus2 size={18} /> پیش‌فاکتور تازه</button></div></div>
+      <div className="pp-actions"><button className="button-secondary" onClick={api.seller}><Landmark size={17} /> مشخصات صادرکننده</button><button className="button-secondary" onClick={() => api.payment(null, { companyId: Number(company) || undefined })}><Wallet size={17} /> ثبت دریافتی</button><button className="button-secondary" onClick={() => api.received(null, { companyId: Number(company) || undefined })}><Gift size={17} /> دریافت کالا/خدمت</button><button className="button-primary" onClick={() => api.invoice(null, { companyId: Number(company) || undefined })}><FilePlus2 size={18} /> پیش‌فاکتور تازه</button></div></div>
     {sellerMissing && <p className="weekly-warn money-banner">مشخصات صادرکننده هنوز کامل نشده؛ پیش از صدور اولین پیش‌فاکتور آن را از «مشخصات صادرکننده» پر کنید.</p>}
     <div className="stats-grid hours-stats">
       <div className="stat-card"><div className="stat-label">قابل وصول از فاکتورهای صادرشده</div><div className="stat-value money-stat">{formatRial(due)}<span className="unit">ریال</span></div><div className="stat-foot">{formatToman(due)} تومان</div></div>
       <div className="stat-card"><div className="stat-label">دریافت‌شده</div><div className="stat-value money-stat">{formatRial(received)}<span className="unit">ریال</span></div><div className="stat-foot">{digits(payments.length)} دریافتی</div></div>
+      <button type="button" className="stat-card stat-card-link" onClick={() => setTab("received")}><div className="stat-label">دریافت کالا و خدمات (تهاتر)</div><div className="stat-value money-stat">{formatRial(sum(items.map(r => r.total)))}<span className="unit">ریال</span></div><div className="stat-foot">{formatToman(sum(items.map(r => r.total)))} تومان · {digits(items.length)} مورد</div></button>
       <div className="stat-card"><div className="stat-label">نزد مشتری (کسورات)</div><div className="stat-value money-stat">{formatRial(held)}<span className="unit">ریال</span></div><div className="stat-foot">پس از مفاصاحساب پرداخت می‌شود</div></div>
     </div>
     <div className="list-toolbar hours-filters">
-      <div className="filter-tabs">{([["invoices", "فاکتورها"], ["payments", "دریافتی‌ها"], ["balances", "مانده‌ها"]] as const).map(([k, l]) => <button key={k} className={tab === k ? "filter-active" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
-      <label className="field"><span>شرکت</span><Select value={company} onChange={setCompany} options={[{ value: "", label: "همه" }, ...companies.map(c => ({ value: String(c.id), label: c.name }))]} /></label>
+      <div className="filter-tabs">{([["invoices", "فاکتورها"], ["payments", "دریافتی‌ها"], ["received", "کالا و خدمات دریافتی"], ["balances", "مانده‌ها"]] as const).map(([k, l]) => <button key={k} className={tab === k ? "filter-active" : ""} onClick={() => setTab(k)}>{l}</button>)}</div>
+      <label className="field"><span>شرکت</span><Select value={company} onChange={pickCompany} options={[{ value: "", label: "همه" }, ...companies.map(c => ({ value: String(c.id), label: c.name }))]} /></label>
       {tab === "invoices" && <label className="field"><span>وضعیت</span><Select value={status} onChange={setStatus} options={[{ value: "", label: "همه" }, ...INVOICE_STATUSES.map(s => ({ value: s, label: s }))]} /></label>}
     </div>
     <section className="panel detail-panel">
       {tab === "invoices" ? <InvoiceTable invoices={invoices} api={api} />
         : tab === "payments" ? <PaymentTable payments={payments} api={api} />
-        : balances.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>شرکت / پروژه</th><th>مبلغ قرارداد</th><th>صادرشده</th><th>دریافتی</th><th>نزد مشتری</th><th>قابل وصول</th><th>ماندهٔ قرارداد</th></tr></thead><tbody>
+        : tab === "received" ? <ReceivedTable items={items} api={api} />
+        : balances.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>شرکت / پروژه</th><th>مبلغ قرارداد</th><th>صادرشده</th><th>دریافتی</th><th>کالا/خدمات دریافتی</th><th>نزد مشتری</th><th>قابل وصول</th><th>ماندهٔ قرارداد</th></tr></thead><tbody>
           {balances.flatMap(b => [
-            <tr key={`c${b.companyId}`} className="money-company"><td>{b.companyName}{b.drafts ? <small className="hours-company"> · {digits(b.drafts)} پیش‌نویس</small> : null}</td><td className="cp-num"><Rial v={b.contractAmount} /></td><td className="cp-num"><Rial v={b.invoiced} /></td><td className="cp-num"><Rial v={b.received} /></td><td className="cp-num"><Rial v={b.held} /></td><td className="cp-num"><Rial v={b.dueNow} /></td><td className="cp-num"><Rial v={b.leftOnContract} /></td></tr>,
-            ...(b.projects.length > 1 ? b.projects.map(p => <tr key={`p${p.projectId}`} className="money-sub"><td>{p.name}</td><td className="cp-num"><Rial v={p.contractAmount} /></td><td className="cp-num"><Rial v={p.invoiced} /></td><td className="cp-num"><Rial v={p.received} /></td><td className="cp-num"><Rial v={p.held} /></td><td className="cp-num"><Rial v={p.dueNow} /></td><td className="cp-num"><Rial v={p.leftOnContract} /></td></tr>) : []),
+            <tr key={`c${b.companyId}`} className="money-company"><td>{b.companyName}{b.drafts ? <small className="hours-company"> · {digits(b.drafts)} پیش‌نویس</small> : null}</td><td className="cp-num"><Rial v={b.contractAmount} /></td><td className="cp-num"><Rial v={b.invoiced} /></td><td className="cp-num"><Rial v={b.received} /></td><td className="cp-num"><Rial v={b.receivedInKind} /></td><td className="cp-num"><Rial v={b.held} /></td><td className="cp-num"><Rial v={b.dueNow} /></td><td className="cp-num"><Rial v={b.leftOnContract} /></td></tr>,
+            ...(b.projects.length > 1 ? b.projects.map(p => <tr key={`p${p.projectId}`} className="money-sub"><td>{p.name}</td><td className="cp-num"><Rial v={p.contractAmount} /></td><td className="cp-num"><Rial v={p.invoiced} /></td><td className="cp-num"><Rial v={p.received} /></td><td className="cp-num">—</td><td className="cp-num"><Rial v={p.held} /></td><td className="cp-num"><Rial v={p.dueNow} /></td><td className="cp-num"><Rial v={p.leftOnContract} /></td></tr>) : []),
           ])}
         </tbody></table></div> : <div className="empty-state"><div className="empty-icon"><Landmark size={23} /></div><strong>هنوز حسابی نیست</strong><p>مبلغ قرارداد و اقساط را در صفحهٔ پروژه تعریف کنید.</p></div>}
     </section>
@@ -143,18 +167,32 @@ export function ContractPanel({ project, data, api }: { project: Ref; data: Acco
   </section>;
 }
 
-/** Company page card: balance and the company's invoices. */
+/** Company page card: balance, the company's invoices and the goods/services received from it (barter). */
 export function CompanyAccountPanel({ companyId, data, api }: { companyId: number; data: AccountingData; api: AccountingApi }) {
   const b = data.balances.find(x => x.companyId === companyId);
   const invoices = data.invoices.filter(i => i.companyId === companyId);
+  const items = data.receivedItems.filter(r => r.companyId === companyId);
+  const money = invoices.length > 0 || data.payments.some(p => p.companyId === companyId) || !items.length;
   return <section className="panel detail-panel"><div className="panel-head"><div><h2>حساب</h2><p>فاکتورها، دریافتی‌ها و مانده</p></div>
-    <div className="pp-actions"><button className="button-soft" onClick={() => api.payment(null, { companyId })}><Wallet size={16} /> ثبت دریافتی</button><button className="button-soft" onClick={() => api.invoice(null, { companyId })}><FilePlus2 size={16} /> پیش‌فاکتور</button></div></div>
+    <div className="pp-actions"><button className="button-soft" onClick={() => api.payment(null, { companyId })}><Wallet size={16} /> ثبت دریافتی</button><button className="button-soft" onClick={() => api.received(null, { companyId })}><Gift size={16} /> دریافت کالا/خدمت</button><button className="button-soft" onClick={() => api.invoice(null, { companyId })}><FilePlus2 size={16} /> پیش‌فاکتور</button></div></div>
     {b && <div className="pp-grid money-balance">
       {b.contractAmount !== null && <div className="pp-line"><span>مبلغ قراردادها</span><b className="cp-num">{formatRial(b.contractAmount)}</b></div>}
-      <div className="pp-line"><span>دریافت‌شده</span><b className="cp-num">{formatRial(b.received)}</b></div>
-      <div className="pp-line"><span>قابل وصول از فاکتورهای صادرشده</span><b className="cp-num">{formatRial(b.dueNow)}</b></div>
+      {money && <div className="pp-line"><span>دریافت‌شده</span><b className="cp-num">{formatRial(b.received)}</b></div>}
+      {money && <div className="pp-line"><span>قابل وصول از فاکتورهای صادرشده</span><b className="cp-num">{formatRial(b.dueNow)}</b></div>}
       {b.held > 0 && <div className="pp-line"><span>نزد مشتری (کسورات)</span><b className="cp-num">{formatRial(b.held)}</b></div>}
+      {b.receivedInKind > 0 && <div className="pp-line"><span>کالا و خدمات دریافتی (تهاتر)</span><b className="cp-num">{formatRial(b.receivedInKind)} <small>ریال · {formatToman(b.receivedInKind)} تومان</small></b></div>}
     </div>}
-    <InvoiceTable invoices={invoices} api={api} showCompany={false} />
+    {money && <InvoiceTable invoices={invoices} api={api} showCompany={false} />}
+    {items.length > 0 && <><h3 className="money-subhead">کالا و خدمات دریافتی</h3><ReceivedTable items={items} api={api} showCompany={false} /></>}
+  </section>;
+}
+
+/** Project page card: goods/services received from the client in exchange for this project (barter). */
+export function ReceivedPanel({ project, data, api }: { project: Ref; data: AccountingData; api: AccountingApi }) {
+  const items = data.receivedItems.filter(r => r.projectId === project.id);
+  const total = items.reduce((s, r) => s + r.total, 0);
+  return <section className="panel detail-panel"><div className="panel-head"><div><h2>تهاتر: کالا و خدمات دریافتی</h2><p>{items.length ? `${formatRial(total)} ریال · ${formatToman(total)} تومان` : "چیزی که در ازای این پروژه از کارفرما گرفته‌اید"}</p></div>
+    <div className="pp-actions"><button className="button-soft" onClick={() => api.received(null, { companyId: project.companyId ?? undefined, projectId: project.id })}><Gift size={16} /> دریافت کالا/خدمت</button></div></div>
+    <ReceivedTable items={items} api={api} showCompany={false} />
   </section>;
 }
