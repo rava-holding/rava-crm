@@ -7,7 +7,7 @@ import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, parseDu
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
 
-export const OWNER_NAME = process.env.OWNER_NAME || "امید";
+export const OWNER_NAME = process.env.OWNER_NAME || "امید شجاعی";
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 
