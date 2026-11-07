@@ -28,3 +28,16 @@ Report and login emails are opened in Exchange/OWA by clients (e.g. Yektanet), n
 - Dark mode: neutral graphite tokens in `globals.css`; check WCAG contrast for new colors.
 - Schema changes: edit `src/db/schema.ts`, run `npx drizzle-kit generate --name <name>`, add any data migration SQL to the generated file; `scripts/deploy.sh` applies it on the server.
 - Deploy: `scripts/deploy.sh` (builds locally; never build on the server, it also runs a VPN).
+
+## Files and uploads
+- Files live in Postgres (`files.dataUrl`, a base64 data URL), max ~5MB (`MAX_FILE_DATA_URL` in `src/lib/crm.ts`), categories `فایل` / `قرارداد` / `پیوست جلسه`.
+- `attach_file` takes inline text/base64: fine for text you write, **never** for real binaries (hundreds of KB of base64 corrupts).
+- To attach a file from the user's disk (a .docx/.pdf contract, an image) use the MCP tool `create_upload_link {projectId, category}` and then run the returned `curl -sS -F "file=@<path>" "<url>"`. The link is an HMAC-signed, 15-minute token (`createUploadToken` in `src/lib/auth.ts`, route `src/app/api/upload/[token]/route.ts`, public in `src/proxy.ts`). The JSON answer holds id, size and **sha256**; `read_file` also prints the sha256 in its header, so compare with `shasum -a 256 <file>` to verify the round trip. The category is stored as its index in `FILE_CATEGORIES` (non-ASCII text in a URL path breaks the signature), so keep that list append-only.
+- The web app has no delete-over-MCP; remove test files from the web UI or the DB.
+
+## Production and servers (what is not obvious from the code)
+- The live CRM runs on the VPS `46.249.99.68` (ssh host `relay-46`, `/opt/crm`, `crm.service` on `127.0.0.1:3100`, local Postgres, nightly dump in `/opt/crm/backups`). It is published through the Cloudflare Tunnel `asre-de` (shared with the VPN panel), not through nginx, and is reachable over SSH only through the Germany VPN from Iran. `crm.dailyrecipeboxx.com` is a Tunnel-type DNS record to that tunnel.
+- `scripts/deploy.sh` ships a standalone build to `$DEPLOY_HOST` (default `relay-46`). The target needs **Node 22** (PDF.js in `unpdf` needs `Iterator`; Node 20 gives "Iterator is not defined" in `read_file` on PDFs), `poppler-utils` (`pdftotext`, used first for Persian PDFs) and Google Chrome at `CHROME_PATH` (weekly-report PDFs).
+- Do not move the CRM to an Iran-hosted server while it depends on Cloudflare Tunnel: from such hosts the tunnel edge (TCP/UDP 7844) is blocked, so cloudflared never connects. This was tried on 2026-11-07 on `130.185.79.245` and rolled back; use the old server or another foreign VPS.
+- There are no built-in schedulers: emails (reports, login links) are only sent on an explicit action (`send_report`, `send_weekly_report`, portal login), so running a second copy for tests does not double-email clients.
+- A full migration package (code, `pg_dump`, service/cron files, `RESTORE.md`) was built on 2026-11-07; restore of the dump was verified (same row counts, same file sha256). Rebuild it with a fresh `pg_dump "$DATABASE_URL"` from `/opt/crm/.env` on the server.
