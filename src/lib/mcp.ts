@@ -5,8 +5,10 @@ import * as portal from "@/lib/portal";
 import * as weekly from "@/lib/weekly";
 import * as accounting from "@/lib/accounting";
 import { currentMonth, formatHours, toHours, toJalaliISO } from "@/lib/dates";
-import { guessMime, readContent, toDataUrl } from "@/lib/file-content";
+import { fileDigest, guessMime, readContent, toDataUrl } from "@/lib/file-content";
 import { BRAND } from "@/lib/brand";
+import { createUploadToken, UPLOAD_LINK_MINUTES } from "@/lib/auth";
+import { appUrl } from "@/lib/email";
 
 // MCP server: lets Claude / ChatGPT read and update the CRM. No delete tools on purpose.
 
@@ -60,7 +62,7 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Project statuses: ${crm.PROJECT_STATUSES.join(" / ")}. Activity kinds: ${crm.ACTIVITY_KINDS.join(" / ")}. Priorities: ${crm.PRIORITIES.join(" / ")}.
 - Start with crm_overview for "what's on my plate" questions. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
-- Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project.
+- Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project. To upload an existing file from the user's disk (a .docx/.pdf contract, an image), never paste its base64: call create_upload_link and run the curl command it returns; the response includes the stored file's sha256 so you can compare it with "shasum -a 256" of the local file.
 - Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use: reuse them instead of inventing variants.
 - Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it. Each follow-up also has an internal comment log (add_followup_comment / list_followup_comments, never shown to the client): when the user says they followed up on something, add a comment and move its dueDate with update_followup.
@@ -204,7 +206,8 @@ export const mcpHandler = createMcpHandler(server => {
   }, ({ fileId }) => run(async () => {
     const file = await crm.getFile(fileId);
     const content = await readContent(file);
-    const header = `فایل «${file.name}» (${file.category}، ${file.mime}) از پروژه‌ی ${file.projectId}`;
+    const { size, sha256 } = fileDigest(file.dataUrl);
+    const header = `فایل «${file.name}» (${file.category}، ${file.mime}، ${size} بایت، sha256 ${sha256}) از پروژه‌ی ${file.projectId}`;
     if (content.kind === "image") return { content: [{ type: "text", text: header }, { type: "image", data: content.base64, mimeType: content.mime }] };
     if (content.kind === "unsupported") return { content: [{ type: "text", text: `${header}\n${content.reason}` }] };
     const meta = [content.pages ? `${content.pages} صفحه` : "", content.truncated ? "متن طولانی بود و کوتاه شد" : ""].filter(Boolean).join(" · ");
@@ -227,6 +230,20 @@ export const mcpHandler = createMcpHandler(server => {
     const dataUrl = toDataUrl(content, encoding, type);
     if (!dataUrl) throw new crm.CrmError("محتوای base64 نامعتبر است.");
     return crm.createFile({ projectId, name, mime: type, dataUrl, category });
+  }));
+
+  server.registerTool("create_upload_link", {
+    title: "Create upload link",
+    description: `Get a short-lived upload URL (valid ${UPLOAD_LINK_MINUTES} minutes) for saving a file from the local disk to a project, e.g. a signed .docx/.pdf contract. Use this instead of attach_file for any existing binary file: run the returned curl command (curl -F file=@<path>) with a shell tool. The response is JSON with the stored file's id, size and sha256. Same categories and ~5MB limit as attach_file.`,
+    inputSchema: z.object({ projectId: id, category: z.enum(crm.FILE_CATEGORIES).optional() }), annotations: write,
+  }, ({ projectId, category = "فایل" }) => run(async () => {
+    await crm.getProject(projectId);
+    const url = `${appUrl()}/api/upload/${await createUploadToken(projectId, category)}`;
+    return {
+      projectId, category, url, expiresInMinutes: UPLOAD_LINK_MINUTES,
+      curl: `curl -sS -F "file=@/path/to/file.pdf" "${url}"`,
+      note: "Optional form field name=<file name> overrides the stored name (default: the local file name). The link can be reused until it expires.",
+    };
   }));
 
   // ---- time tracking and the client portal ----

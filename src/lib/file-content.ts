@@ -1,5 +1,6 @@
 // Turns a stored file (base64 data URL) into something an AI can read, and builds data URLs for AI uploads.
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -91,6 +92,12 @@ export async function readContent(file: { name: string; mime: string; dataUrl: s
 }
 
 /** Data URL for a file the AI sends either as plain text or as base64. */
+/** Byte size and sha256 of a stored file, so a round trip can be checked against the local original. */
+export function fileDigest(dataUrl: string) {
+  const bytes = decode(dataUrl);
+  return { size: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
 export function toDataUrl(content: string, encoding: "text" | "base64", mime: string) {
   const base64 = encoding === "text" ? Buffer.from(content, "utf8").toString("base64") : content.replace(/\s+/g, "");
   if (encoding === "base64" && !/^[A-Za-z0-9+/]*={0,2}$/.test(base64)) return null;

@@ -1,5 +1,6 @@
 // Single-user auth: a password from ADMIN_PASSWORD and an HMAC-signed session cookie.
 // Uses Web Crypto only, so it runs in both the proxy and route handlers.
+import { FILE_CATEGORIES, type FileCategory } from "@/lib/constants";
 
 export const SESSION_COOKIE = "crm_session";
 export const SESSION_DAYS = 30;
@@ -46,6 +47,27 @@ export async function checkPassword(password: string) {
 export function checkMcpToken(token: string | null | undefined) {
   const expected = process.env.MCP_TOKEN;
   return !!expected && expected.length >= 24 && !!token && safeEqual(token, expected);
+}
+
+/* ---------- one-time-ish upload links (MCP create_upload_link → curl -F file=@...) ---------- */
+
+export const UPLOAD_LINK_MINUTES = 15;
+
+/** Signed token that lets one request upload a file to one project/category until it expires (URL-safe: the category is stored as its index). */
+export async function createUploadToken(projectId: number, category: FileCategory) {
+  const expires = Date.now() + UPLOAD_LINK_MINUTES * 60_000;
+  const body = `${expires}.${projectId}.${FILE_CATEGORIES.indexOf(category)}`;
+  return `${body}.${await hmac(`upload:${body}`)}`;
+}
+
+/** Returns the project and category when the token is valid and not expired, otherwise null. */
+export async function verifyUploadToken(token: string | undefined) {
+  const parts = token?.split(".") ?? [];
+  if (parts.length !== 4) return null;
+  const [expires, projectId, categoryIndex, sig] = parts;
+  if (!(Number(expires) >= Date.now()) || !safeEqual(sig, await hmac(`upload:${expires}.${projectId}.${categoryIndex}`))) return null;
+  const category = FILE_CATEGORIES[Number(categoryIndex)];
+  return category ? { projectId: Number(projectId), category, expires: Number(expires) } : null;
 }
 
 /* ---------- client portal session (separate cookie; never grants access to the admin app) ---------- */

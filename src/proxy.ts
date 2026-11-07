@@ -6,8 +6,8 @@ import { redirectTo } from "@/lib/redirect";
 const OAUTH_PROBE = /^\/(\.well-known\/(oauth-[a-z-]+|openid-configuration)|register|authorize|token)(\/|$)/;
 const CLIENT_PUBLIC = /^\/(client\/login|api\/client\/(login|verify))(\/|$)/;
 
-// Reachable without a session: login, MCP (has its own token) and health.
-const PUBLIC = /^\/(login|api\/auth\/(login|forgot|reset)|api\/mcp|api\/health|api\/font)(\/|$)/;
+// Reachable without a session: login, MCP and upload links (have their own tokens) and health.
+const PUBLIC = /^\/(login|api\/auth\/(login|forgot|reset)|api\/mcp|api\/upload|api\/health|api\/font)(\/|$)/;
 
 export async function proxy(request: NextRequest) {
   // Visitor reached Cloudflare over plain http: force https so the Secure session cookie works
