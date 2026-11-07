@@ -9,6 +9,9 @@ import { renderReportPdf } from "@/lib/pdf";
 // Report emails for any period (week, month, season, whole engagement, custom): summary in the email, details in the PDF.
 
 export const reportTitle = (r: Report) => `${r.period.title} — ${r.period.label}`;
+// ASCII-only attachment names survive Exchange/OWA filename encoding and RTL display.
+export const reportAttachmentFilename = (r: Pick<Report, "company" | "period">) =>
+  `Rava-CRM-${r.period.kind}-report-company-${r.company.id}-${r.period.start}-to-${r.period.end}.pdf`;
 const hasHours = (r: Report) => r.totalMinutes > 0;
 
 /** Plain-text summary, auto-generated from the period's hours, completed tasks and the chosen activities. */
@@ -75,7 +78,7 @@ export async function sendReport(opts: SendOptions) {
   const summary = reportSummaryText(report);
   let attachments: Attachment[] = [];
   let pdf = true;
-  try { attachments = [{ filename: `${report.period.title}-${report.company.name}-${report.period.start}.pdf`, content: await renderReportPdf(report), contentType: "application/pdf" }]; }
+  try { attachments = [{ filename: reportAttachmentFilename(report), content: await renderReportPdf(report), contentType: "application/pdf" }]; }
   catch (error) { pdf = false; console.error("report PDF failed, sending without it", error); }
 
   await sendMail({
