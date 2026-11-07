@@ -16,7 +16,7 @@ alwaysApply: false
 2. **RTL روی هر عنصر:** `dir="rtl"` روی `<html>`، `<body>` و هر `<table>`/`<td>`، و `direction:rtl;text-align:right` به‌صورت inline. به ارث رسیدن از `<body>` کافی نیست.
 3. **فقط استایل inline.** OWA بخشی از `<style>` را حذف می‌کند. `@font-face` و `<link>` فونت گوگل را سرور Exchange نمی‌گیرد؛ پشتهٔ فونت امن بگذار: `Tahoma, Arial, sans-serif`.
 4. **تاریخ شمسی با نام ماه، بدون اسلش:** `۱۰ آبان ۱۴۰۵`، نه `۱۴۰۵/۰۸/۱۰` — اسلش در متن RTL با bidi برعکس می‌شود (سال/ماه/روز جابه‌جا). بازه: «۲ تا ۱۰ آبان ۱۴۰۵». هرگز تاریخ میلادی ISO در متن دیده‌شونده.
-5. **لینک و تصویر فقط مطلق (`https://…`)** و **هرگز localhost.** `appUrl()` اگر `APP_URL` تنظیم نشده باشد `http://localhost:3000` برمی‌گرداند؛ پیش از ارسال به کارفرما `APP_URL` پروداکشن را چک کن (`https://crm.dailyrecipeboxx.com`). برای ایمیل آزمایشی، لینک‌ها را grep کن.
+5. **لینک و تصویر فقط مطلق (`https://…`)** و **هرگز localhost.** `appUrl()` اگر `APP_URL` تنظیم نشده، محلی یا دامنهٔ قدیمی باشد، `https://crm.hrcore.ir` برمی‌گرداند. برای ایمیل آزمایشی، لینک‌ها را بررسی کن.
 6. **لوگو = PNG** (`/brand/email-logo.png`)، نه SVG inline و نه `data:image/svg+xml`.
 7. **نسخهٔ متنی:** به `sendMail` همیشه `text` (نسخهٔ ساده) بده؛ حذف تگ‌ها از HTML متن خوانا نمی‌سازد.
 8. **عدد و ساعت:** فقط با `formatHours`؛ اعداد فارسی/لاتین هر دو قابل‌قبول‌اند ولی در یک ایمیل یکدست باشند.
@@ -29,6 +29,6 @@ alwaysApply: false
 
 ## پیاده‌سازی فعلی (اصلاح‌شده در ۱۴۰۵/۰۸/۱۱)
 - `layout()` / `button()` / `box()` در `src/lib/email.ts` جدول‌محورند؛ برای هر کادر برجسته از `box(inner)` استفاده کن، نه `div`. ثابت‌های `RTL` و `FONT` را برای استایل inline به کار ببر.
-- `appUrl()` اگر `APP_URL` خالی یا localhost/IP خصوصی باشد به `https://crm.dailyrecipeboxx.com` برمی‌گردد.
+- `appUrl()` اگر `APP_URL` خالی، localhost/IP خصوصی یا دامنهٔ قدیمی `crm.dailyrecipeboxx.com` باشد به `https://crm.hrcore.ir` برمی‌گردد.
 - در `weekly.ts` رشته‌هایی که `${C.…}` دارند باید با بک‌تیک نوشته شوند، نه تک‌نقل‌قول (در تک‌نقل‌قول interpolate نمی‌شود و متن خام در `style` می‌ماند).
 - هنوز باید در دیپلوی بعدی روی سرور اعمال شود و `SMTP_FROM` پروداکشن هم باید «Rava CRM» باشد.
