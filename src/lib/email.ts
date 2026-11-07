@@ -8,11 +8,13 @@ type Mail = { to: string | string[]; cc?: string | string[]; subject: string; ht
 
 export const mailConfigured = () => !!(process.env.SMTP_USER && process.env.SMTP_PASS);
 // Links in client emails must be public https URLs: Exchange/OWA users cannot open localhost. Env values that are unset or point at a local/private host fall back to production.
-const PUBLIC_APP_URL = "https://crm.dailyrecipeboxx.com";
+const PUBLIC_APP_URL = "https://crm.hrcore.ir";
+// Keep links current even when an existing deployment still has the previous domain in APP_URL.
+const isLegacyUrl = (url: string) => /^https?:\/\/crm\.dailyrecipeboxx\.com(?=[:/]|$)/i.test(url);
 const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(url);
 export const appUrl = () => {
-  const configured = (process.env.APP_URL || "").trim().replace(/\/$/, "");
-  return configured && !isLocalUrl(configured) ? configured : PUBLIC_APP_URL;
+  const configured = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
+  return configured && !isLocalUrl(configured) && !isLegacyUrl(configured) ? configured : PUBLIC_APP_URL;
 };
 export const ownerEmail = () => process.env.OWNER_EMAIL || process.env.SMTP_USER || "";
 
