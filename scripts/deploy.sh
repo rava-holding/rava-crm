@@ -3,7 +3,7 @@
 # (Thousands of small node_modules files over a high-latency link made rsync stall; a single ~4MB archive is robust.)
 set -euo pipefail
 cd "$(dirname "$0")/.."
-HOST="${DEPLOY_HOST:-relay-46}"
+HOST="${DEPLOY_HOST:-130.185.79.245}"
 APP=/opt/crm
 SSH_OPTS=(-o ServerAliveInterval=10 -o ServerAliveCountMax=6 -o ConnectTimeout=20)
 
