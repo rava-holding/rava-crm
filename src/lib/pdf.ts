@@ -9,6 +9,7 @@ import { BRAND, C } from "@/lib/brand";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WeeklyReport } from "@/lib/portal";
+import { isSectionTag } from "@/lib/tags";
 
 // Brand mark inlined into the PDF header (file is synced from rava-brand into public/brand).
 const MARK = (() => { try { return `data:image/svg+xml;base64,${readFileSync(join(process.cwd(), "public/brand/mark-compact.svg")).toString("base64")}`; } catch { return ""; } })();
@@ -28,7 +29,16 @@ export function reportPdfHtml(r: WeeklyReport) {
   const charts = hours ? `<h2>نمودارها</h2><div class="chart">${timelineChart(tb.bins, unitTitle, tb.bins.length > 14 || tb.unit !== "day")}</div>
 <div class="grid">${r.byPerson.length ? `<div class="chart">${donutChart(r.byPerson, "سهم هر نفر")}</div>` : ""}<div class="chart">${hbarChart(r.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه")}</div></div>` : "";
   const months = r.byMonth.length > 1 && !r.company.approvalNotRequired ? `<h2>به تفکیک ماه</h2><table><thead><tr><th>ماه</th><th>ساعت</th><th>وضعیت تایید</th></tr></thead><tbody>${r.approvals.map(m => `<tr><td>${esc(m.label)}</td><td class="n">${formatHours(m.minutes)}</td><td>${m.approval ? (m.approval.changedSince ? "پس از تایید تغییر کرده" : `تایید شده توسط ${esc(m.approval.by)}`) : "تایید نشده"}</td></tr>`).join("")}</tbody></table>` : "";
-  const tagTable = r.byTag.length ? `<h2>به تفکیک برچسب</h2><table><thead><tr><th>برچسب</th><th>ساعت</th></tr></thead><tbody>${r.byTag.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${formatHours(t.minutes)}</td></tr>`).join("")}</tbody></table>${r.byTag.length > 1 && r.entries.some(e => e.tags.length > 1) ? '<p class="muted" style="margin:4px 0 0">ورودی دارای چند برچسب، زیر هر برچسب شمرده می‌شود.</p>' : ""}` : "";
+  const overlapNote = '<p class="muted" style="margin:4px 0 0">ورودی دارای چند مقدار، زیر هر مقدار شمرده می‌شود.</p>';
+  const groupTables = r.tagGroups.map(g => `<h2>به تفکیک ${esc(g.group)}</h2><table class="small"><thead><tr><th>${esc(g.group)}</th><th>ساعت</th></tr></thead><tbody>${g.rows.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${formatHours(t.minutes)}</td></tr>`).join("")}${g.missingMinutes ? `<tr><td class="muted">بدون ${esc(g.group)}</td><td class="n">${formatHours(g.missingMinutes)}</td></tr>` : ""}</tbody></table>${g.hasOverlap ? overlapNote : ""}`).join("");
+  const tagTable = r.byTag.length ? `<h2>به تفکیک برچسب</h2><table class="small"><thead><tr><th>برچسب</th><th>ساعت</th></tr></thead><tbody>${r.byTag.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${formatHours(t.minutes)}</td></tr>`).join("")}</tbody></table>${r.byTag.length > 1 && r.entries.some(e => e.tags.length > 1) ? '<p class="muted" style="margin:4px 0 0">ورودی دارای چند برچسب، زیر هر برچسب شمرده می‌شود.</p>' : ""}` : "";
+  // Summary cards: total + up to three projects (max four cards).
+  const cards = hours ? `<div class="cards"><div class="card"><div class="muted">مجموع ساعت</div><b>${formatHours(r.totalMinutes)}</b></div>${r.projects.slice(0, 3).map(p => `<div class="card"><div class="muted">${esc(p.name)}</div><b>${formatHours(p.minutes)}</b></div>`).join("")}</div>` : "";
+  const th = '<thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th></tr></thead>';
+  const rowHtml = (e: (typeof rows)[number]) => `<tr><td>${formatDate(e.workDate)}</td><td>${esc(e.person)}</td><td>${esc(e.projectName)}</td><td class="n">${formatHours(e.minutes)}</td><td>${esc(e.description || "—")}${e.tags.filter(t => !isSectionTag(t, r.sectionBy)).map(t => ` <span class="tag">${esc(t)}</span>`).join("")}</td></tr>`;
+  const details = !rows.length ? "" : r.sections?.length
+    ? r.sections.map(sec => `<h2>${esc(sec.name)} <span class="muted">— ${formatHours(sec.minutes)} ساعت</span></h2><table>${th}<tbody>${[...sec.entries].sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id - b.id).map(rowHtml).join("")}<tr class="sum"><td colspan="3">جمع</td><td class="n">${formatHours(sec.minutes)}</td><td></td></tr></tbody></table>`).join("")
+    : `<h2>جزئیات ورودی‌های ساعت</h2><table>${th}<tbody>${rows.map(rowHtml).join("")}</tbody></table>`;
   const acts = r.activities.included.length ? `<h2>گزارش فعالیت‌ها</h2>${r.activities.included.map(a => `<div class="act"><div class="act-h"><b>${esc(a.title)}</b><span>${esc(a.projectName)} · ${formatDate(a.date, true)}</span></div>${noteToHtml(a.content)}</div>`).join("")}` : "";
   const done = r.completedTasks.length ? `<h2>کارهای انجام‌شده</h2><ul class="plain">${r.completedTasks.map(t => `<li>${esc(t.title)}${t.assignee ? ` <span class="muted">— ${esc(t.assignee)}</span>` : ""}</li>`).join("")}</ul>` : "";
   const waiting = r.clientTasksOpen.length ? `<h2>کارهای منتظر کارفرما</h2><ul class="plain">${r.clientTasksOpen.map(t => `<li>${esc(t.title)}${t.dueDate ? ` <span class="muted">— ${esc(relativeLabel(t.dueDate))}</span>` : ""}</li>`).join("")}</ul>` : "";
@@ -37,7 +47,7 @@ export function reportPdfHtml(r: WeeklyReport) {
 @font-face { font-family: V; src: url(data:font/woff2;base64,${VAZIRMATN_WOFF2_BASE64}) format("woff2"); font-weight: 100 900; }
 @page { size: A4; margin: 16mm 14mm; }
 * { box-sizing: border-box; } body { font-family: V, Tahoma, sans-serif; color: ${C.text}; font-size: 11.5px; line-height: 1.9; margin: 0; }
-h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 14px; margin: 20px 0 8px; break-after: avoid; } .sub { color: ${C["text-muted"]}; margin: 0 0 14px; } .muted { color: ${C["text-muted"]}; }
+h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 14px; margin: 20px 0 8px; break-after: avoid; } .sub { color: ${C["text-muted"]}; margin: 0 0 14px; break-after: avoid; } .muted { color: ${C["text-muted"]}; }
 .top { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid ${C["brand-primary"]}; padding-bottom: 10px; margin-bottom: 14px; }
 .brand { color: ${C["brand-ink"]}; display: flex; align-items: center; gap: 8px;  font-weight: 700; } .total { font-size: 22px; font-weight: 800; color: ${C["brand-primary"]}; }
 .chip { display: inline-block; background: ${C["brand-soft"]}; color: ${C["brand-primary-hover"]}; border-radius: 8px; padding: 3px 12px; margin: 0 0 8px; } .chip.bad { background: ${C["danger-bg"]}; color: ${C.danger}; }
@@ -45,18 +55,17 @@ h1 { font-size: 20px; margin: 0 0 2px; } h2 { font-size: 14px; margin: 20px 0 8p
 .chart { border: 1px solid ${C.border}; border-radius: 10px; padding: 10px 12px; break-inside: avoid; }
 table { width: 100%; border-collapse: collapse; } th { text-align: right; color: ${C["text-muted"]}; font-weight: 600; font-size: 10.5px; padding: 6px 8px; border-bottom: 1px solid ${C["border-strong"]}; }
 td { padding: 6px 8px; border-bottom: 1px solid ${C.border}; vertical-align: top; } td.n { white-space: nowrap; font-weight: 700; text-align: left; }
-tr { break-inside: avoid; } .foot { margin-top: 22px; color: ${C["text-muted"]}; font-size: 10px; }
+tr { break-inside: avoid; } table.small { break-inside: avoid; } thead { display: table-header-group; } tr.sum td { font-weight: 700; border-top: 1px solid ${C["border-strong"]}; border-bottom: 0; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 0 0 12px; } .card { border: 1px solid ${C.border}; border-radius: 10px; padding: 8px 12px; break-inside: avoid; } .card b { display: block; font-size: 17px; color: ${C["brand-primary"]}; } .card .muted { font-size: 10.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .foot { margin-top: 22px; color: ${C["text-muted"]}; font-size: 10px; }
 .act { border: 1px solid ${C.border}; border-radius: 10px; padding: 10px 14px; margin: 0 0 10px; } .act-h { display: flex; justify-content: space-between; gap: 10px; border-bottom: 1px solid ${C.border}; padding-bottom: 5px; margin-bottom: 6px; } .act-h span { color: #8b979b; font-size: 10.5px; }
 .act h4 { font-size: 12.5px; margin: 10px 0 2px; color: ${C["brand-primary-hover"]}; } .act p { margin: 3px 0; } .act ul { margin: 3px 0; padding: 0 18px 0 0; } .act li { margin: 1px 0; } .act code { background: ${C.bg}; border-radius: 4px; padding: 0 4px; font-size: 10.5px; }
 .tag { display: inline-block; background: ${C["brand-soft"]}; color: ${C["brand-primary-hover"]}; border-radius: 6px; padding: 0 7px; font-size: 10px; margin-right: 4px; }
 ul.plain { margin: 0; padding: 0 18px 0 0; }
 </style></head><body>
 <div class="top"><div><div class="brand">${MARK ? `<img src="${MARK}" width="26" height="26" alt="">` : ""}${esc(BRAND.name)}</div><h1>${esc(r.period.title)} ${esc(r.company.name)}</h1><p class="sub" style="margin:0">${esc(r.period.label)}</p></div>${hours ? `<div style="text-align:left"><div class="sub" style="margin:0">مجموع ساعت</div><div class="total">${formatHours(r.totalMinutes)}</div></div>` : ""}</div>
-${hours ? `${cap}${charts}${tagTable}${months}` : ""}
+${hours ? `${cap}${cards}${charts}${groupTables}${tagTable}${months}` : ""}
 ${acts}${done}${waiting}${next}
-${rows.length ? `<h2>جزئیات ورودی‌های ساعت</h2><table><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th></tr></thead><tbody>
-${rows.map(e => `<tr><td>${formatDate(e.workDate)}</td><td>${esc(e.person)}</td><td>${esc(e.projectName)}</td><td class="n">${formatHours(e.minutes)}</td><td>${esc(e.description || "—")}${e.tags.map(t => ` <span class="tag">${esc(t)}</span>`).join("")}</td></tr>`).join("")}
-</tbody></table>` : ""}
+${details}
 ${!hours && !acts && !done ? '<p class="sub">در این بازه ساعت یا فعالیتی برای گزارش ثبت نشده است.</p>' : ""}
 <div class="foot">تولیدشده توسط ${esc(BRAND.name)}</div></body></html>`;
 }

@@ -11,14 +11,14 @@ export const dynamic = "force-dynamic";
 const KINDS = ["week", "month", "quarter", "all", "custom"];
 
 // Admin only (guarded by proxy.ts).
-// GET ?companyId=&kind=week|month|quarter|all|custom&anchor=&from=&until=&activityIds=1,2  → preview data; &pdf=1 → the PDF itself.
+// GET ?companyId=&kind=week|month|quarter|all|custom&anchor=&from=&until=&activityIds=1,2&sectionBy=<group|tag:X|project>  → preview data; &pdf=1 → the PDF itself.
 export async function GET(request: NextRequest) {
   try {
     const q = request.nextUrl.searchParams;
     const kind = (KINDS.includes(q.get("kind") ?? "") ? q.get("kind") : "week") as PeriodKind;
     const report = await buildReport(Number(q.get("companyId")) || 0, {
       kind, anchor: q.get("anchor") || q.get("weekStart") || undefined, from: q.get("from") || undefined, until: q.get("until") || undefined,
-      activityIds: (q.get("activityIds") ?? "").split(",").map(Number).filter(Boolean),
+      activityIds: (q.get("activityIds") ?? "").split(",").map(Number).filter(Boolean), sectionBy: q.get("sectionBy") || undefined,
     });
     if (q.get("pdf")) {
       const pdf = await renderReportPdf(report);
@@ -32,7 +32,8 @@ export async function GET(request: NextRequest) {
       projects: report.projects.length ? hbarChart(report.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه") : "",
       tags: report.byTag.length ? hbarChart(report.byTag, "به تفکیک برچسب") : "",
     } : null;
-    return NextResponse.json({ ...report, summary: reportSummaryText(report), charts }, { headers: { "Cache-Control": "no-store" } });
+    const timeline = { unit: tb.unit, title: unitTitle, bins: tb.bins };
+    return NextResponse.json({ ...report, summary: reportSummaryText(report), charts, timeline }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     if (error instanceof CrmError) return NextResponse.json({ error: error.message }, { status: 400 });
     console.error("report error", error);

@@ -7,10 +7,13 @@ import * as accounting from "@/lib/accounting";
 import { currentMonth, formatHours, toHours, toJalaliISO } from "@/lib/dates";
 import { fileDigest, guessMime, readContent, toDataUrl } from "@/lib/file-content";
 import { BRAND } from "@/lib/brand";
+import { parseTag } from "@/lib/tags";
 import { createUploadToken, UPLOAD_LINK_MINUTES } from "@/lib/auth";
 import { appUrl } from "@/lib/email";
+import { confirmError, signConfirm, verifyConfirm } from "@/lib/confirm";
+import { executeDelete, planDelete, type SoftKind } from "@/lib/deletion";
 
-// MCP server: lets Claude / ChatGPT read and update the CRM. No delete tools on purpose.
+// MCP server: lets Claude / ChatGPT read and update the CRM. Delete tools are soft deletes with a two-step confirm_token, owner-only (MCP_TOKEN) and audited.
 
 /** Adds `<key>Jalali` next to every dueDate/createdAt so the AI can talk in Shamsi dates. */
 function withJalali(value: unknown): unknown {
@@ -20,7 +23,7 @@ function withJalali(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     out[key] = withJalali(v);
-    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt" || key === "issueDate" || key === "paidOn") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
+    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt" || key === "issueDate" || key === "paidOn" || key === "deletedAt") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
   }
   return out;
 }
@@ -49,11 +52,14 @@ const companyRef = {
 };
 const legacyClient = { client: z.string().optional().describe("Deprecated alias of companyName") };
 const tagsArg = z.array(z.string().min(1).max(30)).max(5).describe('Tags (برچسب) for the entry, e.g. ["جریان"]; max 5, each up to 30 characters. On update this replaces all tags; [] removes them.');
+const tagGroupOut = (g: portal.TagGroupRows) => ({ group: g.group, values: g.rows.map(r => ({ value: r.name, hours: toHours(r.minutes) })), missingHours: toHours(g.missingMinutes), hasOverlap: g.hasOverlap });
+const sectionByArg = z.string().describe('Split the PDF detail table into sections with their own subtotals. A tag group name (e.g. "نوع"; the sections are its values, an entry lands in the alphabetically first value, entries without one in «سایر»), "project", or "tag:<plain tag>". The sections always add up to the total.');
 const tagFilter = z.string().describe('Only entries with this tag (exact match); "بدون برچسب" = entries without any tag.');
 const monthArg = z.string().regex(/^\d{4}-\d{2}$/).describe('Jalali month "YYYY-MM", e.g. "1405-08" (آبان ۱۴۰۵). Defaults to the current month.');
 const outward = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const instructions = `${BRAND.name} is the user's personal Persian (Farsi) CRM for freelance/agency client work.
 Data model: companies (clients) → projects (one per engagement; a company can have several) → activities (meeting/chat/note history) and followups (to-dos with due dates). Contacts belong to a company and optionally a project.
@@ -64,12 +70,13 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project. To upload an existing file from the user's disk (a .docx/.pdf contract, an image), never paste its base64: call create_upload_link and run the curl command it returns; the response includes the stored file's sha256 so you can compare it with "shasum -a 256" of the local file.
 - Time tracking: log_time records hours (by person, with a description written for the client). The client portal shows hours and descriptions, plus tasks that are shared with the client. get_time_summary and list_time_entries read them; reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
-- Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use: reuse them instead of inventing variants.
+- Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use (each with group and value): reuse them instead of inventing variants.
+- Tag groups: a tag written «گروه: مقدار» (e.g. «درخواست: سهیل», «نوع: جلسه», «نوع: توسعه», «نوع: رفع باگ») belongs to a group; a tag without a colon is a plain tag («جریان»). Reports, get_time_summary and list_time_entries return tagGroups (hours per value of each group; entries missing the group are counted separately; an entry with two values of one group counts under both) next to byTag (plain tags only; byTagAll = every raw tag). When logging time, tag who asked («درخواست: …») and the kind of work («نوع: …»). For a monthly report suggest sectionBy="نوع" (preview_report / send_report / weekly variants): the PDF detail table is split into sections with their own subtotals that add up to the total ("project" or "tag:<plain tag>" also work).
 - Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it. Each follow-up also has an internal comment log (add_followup_comment / list_followup_comments, never shown to the client): when the user says they followed up on something, add a comment and move its dueDate with update_followup.
 - Clients sign in with their email (invite_client_user). Some companies are flagged approvalNotRequired (no monthly approval needed; set via create_company/update_company). Otherwise approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - Accounting (حساب‌ها, internal only: nothing here is shown to or emailed to the client). Every amount is in RIALS (1 toman = 10 rials); convert when the user speaks in toman. A project can have a contract amount and installments (set_project_contract, e.g. 20/45/35%); create_invoice_from_milestone turns an installment into a draft pre-invoice with license and services lines and, by default, a 5% social-security (ماده ۳۸) deduction on the services share (insurancePercent=0 turns it off). create_invoice builds any other pre-invoice/invoice. Invoices start as پیش‌نویس (editable) and update_invoice with status صادرشده issues them, which locks the content and freezes the seller/buyer details; after that only the status changes (پرداخت‌شده, باطل). Issuing needs the seller profile (get_seller_profile / update_seller_profile) and ideally the buyer's legal fields on the company (legalName, nationalId, economicCode, registrationNo, postalCode, invoicePrefix). Numbers look like AVK-1405-001 (company prefix, Jalali year, sequence). record_payment logs money received (optionally against an invoice; an issued invoice turns پرداخت‌شده when fully paid). get_balances shows per company/project: contract, invoiced, received, held deductions, due now and left on the contract. get_invoice returns pdfPath: the PDF opens at the app URL + pdfPath for the signed-in owner.
 - Barter: goods/services we RECEIVE from a partner company (e.g. Tribune / کوشا کیانوش) are logged with record_received_item (rials per unit × quantity), separate from money payments; list_received_items reads them and get_balances shows receivedInKind per company.
-- There are no delete tools; tell the user to delete from the web app if needed.`;
+- Deleting (delete_time_entry, delete_followup, delete_activity, delete_contact, delete_project, delete_company, delete_file, delete_invoice, delete_payment, delete_received_item): use ONLY after the user explicitly asks. First show the record to the user: the first call (without confirm_token) deletes nothing and returns a summary + confirm_token. Show that summary and delete only after the user's explicit yes, by calling the same tool again with the same id and the confirm_token. Never reuse or invent a token. Deletes are soft (recoverable by the owner in the DB) and audited. Rules: projects need no activities/followups/hours/invoices/files/contacts and companies need no projects/contacts/invoices/payments/received items (no automatic cascade); hours in a month the client approved or in an emailed report period cannot be deleted; only draft invoices can be deleted (cancel issued ones with update_invoice status باطل); registered payments cannot be deleted over MCP (use update_payment).`;
 
 export const mcpHandler = createMcpHandler(server => {
   const taskFields = {
@@ -254,24 +261,24 @@ export const mcpHandler = createMcpHandler(server => {
   }, ({ date, ...args }) => run(() => portal.addTimeEntry({ ...args, workDate: date })));
 
   server.registerTool("update_time_entry", {
-    title: "Update time entry", description: "Change a time entry (person, hours, date, description or tags). Only the fields you pass change. Passing tags replaces the entry's tags. Deleting is done in the web app.",
+    title: "Update time entry", description: "Change a time entry (person, hours, date, description or tags). Only the fields you pass change. Passing tags replaces the entry's tags.",
     inputSchema: z.object({ entryId: id, projectId: id.optional(), person: z.string().optional(), hours: z.union([z.number().min(0.5).max(24).multipleOf(0.5), z.string()]).describe("Hours in half-hour steps: 0.5, 1, 1.5, 2 …").optional(), date: dateArg.optional(), description: z.string().optional(), tags: tagsArg.optional() }), annotations: write,
   }, ({ entryId, date, ...args }) => run(() => portal.updateTimeEntry(entryId, { ...args, ...(date !== undefined ? { workDate: date } : {}) })));
 
   server.registerTool("list_time_entries", {
-    title: "List time entries", description: "List logged time, newest first, optionally for one company, project, person or tag, and/or one Jalali month. Each entry includes its tags.",
+    title: "List time entries", description: "List logged time, newest first, optionally for one company, project, person or tag, and/or one Jalali month. Returns {totalHours, tagGroups, entries}: each entry includes its tags; tagGroups = hours per value of each «group: value» tag group.",
     inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), person: z.string().optional(), month: monthArg.optional(), tag: tagFilter.optional() }), annotations: readOnly,
-  }, ({ companyId, projectId, person, month, tag }) => run(async () => (await portal.listTimeEntries({ companyId, projectId, person, month, tag })).map(e => ({ ...e, hours: toHours(e.minutes) }))));
+  }, ({ companyId, projectId, person, month, tag }) => run(async () => { const rows = await portal.listTimeEntries({ companyId, projectId, person, month, tag }); return { totalHours: toHours(rows.reduce((a, e) => a + e.minutes, 0)), tagGroups: portal.buildTagGroups(rows).map(tagGroupOut), entries: rows.map(e => ({ ...e, hours: toHours(e.minutes) })) }; }));
 
   server.registerTool("get_time_summary", {
-    title: "Get time summary", description: "Hours for a company in a Jalali month: total, per person, per project, per tag (byTag), versus the monthly cap (the cap always counts all hours; a tag filter only narrows the breakdowns and fills tagHours), and the list of months.",
+    title: "Get time summary", description: "Hours for a company in a Jalali month: total, per person, per project, per plain tag (byTag; byTagAll = every raw tag incl. grouped ones) and per tag group (tagGroups, from «group: value» tags), versus the monthly cap (the cap always counts all hours; a tag filter only narrows the breakdowns and fills tagHours), and the list of months.",
     inputSchema: z.object({ companyId: id, month: monthArg.optional(), tag: tagFilter.optional() }), annotations: readOnly,
-  }, ({ companyId, month, tag }) => run(async () => { const t = await portal.getTimeSummary(companyId, month, tag); const h = (m: number) => toHours(m); return { company: t.company, month: t.month, monthLabel: t.monthLabel, monthHours: h(t.monthMinutes), totalHours: h(t.totalMinutes), capHours: t.capMinutes ? h(t.capMinutes) : null, overCap: t.overCap, tag: t.tag, tagHours: t.tagMinutes === null ? null : h(t.tagMinutes), byTag: t.byTag.map(x => ({ tag: x.name, hours: h(x.minutes) })), byPerson: t.byPerson.map(p => ({ person: p.name, hours: h(p.minutes) })), byProject: t.byProject.map(p => ({ project: p.name, hours: h(p.minutes) })), months: t.months.map(m => ({ month: m.month, label: m.label, hours: h(m.minutes) })) }; }));
+  }, ({ companyId, month, tag }) => run(async () => { const t = await portal.getTimeSummary(companyId, month, tag); const h = (m: number) => toHours(m); return { company: t.company, month: t.month, monthLabel: t.monthLabel, monthHours: h(t.monthMinutes), totalHours: h(t.totalMinutes), capHours: t.capMinutes ? h(t.capMinutes) : null, overCap: t.overCap, tag: t.tag, tagHours: t.tagMinutes === null ? null : h(t.tagMinutes), byTag: t.byTag.map(x => ({ tag: x.name, hours: h(x.minutes) })), byTagAll: t.byTagAll.map(x => ({ tag: x.name, hours: h(x.minutes) })), tagGroups: t.tagGroups.map(tagGroupOut), byPerson: t.byPerson.map(p => ({ person: p.name, hours: h(p.minutes) })), byProject: t.byProject.map(p => ({ project: p.name, hours: h(p.minutes) })), months: t.months.map(m => ({ month: m.month, label: m.label, hours: h(m.minutes) })) }; }));
 
   server.registerTool("list_time_tags", {
-    title: "List time tags", description: "Tags already used on time entries, most used first. Reuse these when tagging new hours.",
+    title: "List time tags", description: "Tags already used on time entries, most used first, each as {tag, group, value, uses}. group is null for a plain tag and the group name for a «group: value» tag. Reuse these exact spellings when tagging new hours.",
     inputSchema: z.object({}), annotations: readOnly,
-  }, () => run(() => portal.listTags()));
+  }, () => run(async () => (await portal.listTags()).map(t => ({ tag: t.name, ...parseTag(t.name), uses: t.uses }))));
 
   server.registerTool("invite_client_user", {
     title: "Invite client user", description: "Give a client contact access to their company's report portal. They sign in with their email (a one-time link is emailed to them) and can see hours and shared tasks, approve months and comment. Revoking access is done in the web app.",
@@ -302,14 +309,14 @@ export const mcpHandler = createMcpHandler(server => {
     period: z.enum(["week", "month", "quarter", "all", "custom"]).optional().describe("week (default; Iranian week Saturday–Friday), month (Jalali month), quarter (Jalali season), all (the whole engagement: the comprehensive report), custom (needs from and until)"),
     anchor: dateArg.optional().describe("Any date inside the week/month/season you want; defaults to today"),
     from: dateArg.optional().describe("Start of a custom range"), until: dateArg.optional().describe("End of a custom range"),
-    tag: tagFilter.optional(),
+    tag: tagFilter.optional(), sectionBy: sectionByArg.optional(),
     activityIds: z.array(id).optional().describe("Ids of project notes/meetings to include in full in the report (see availableActivities in the preview). Notes are internal: nothing from them is included unless you list the id here, and only after the user chose them."),
   };
-  type PeriodInput = { period?: "week" | "month" | "quarter" | "all" | "custom"; anchor?: string; from?: string; until?: string; activityIds?: number[]; tag?: string };
-  const reportOpts = (a: PeriodInput) => ({ kind: a.period ?? "week", anchor: a.anchor || undefined, from: a.from || undefined, until: a.until || undefined, activityIds: a.activityIds, tag: a.tag || undefined });
+  type PeriodInput = { period?: "week" | "month" | "quarter" | "all" | "custom"; anchor?: string; from?: string; until?: string; activityIds?: number[]; tag?: string; sectionBy?: string };
+  const reportOpts = (a: PeriodInput) => ({ kind: a.period ?? "week", anchor: a.anchor || undefined, from: a.from || undefined, until: a.until || undefined, activityIds: a.activityIds, tag: a.tag || undefined, sectionBy: a.sectionBy || undefined });
   const previewReport = (companyId: number, a: PeriodInput) => run(async () => {
     const r = await portal.buildReport(companyId, reportOpts(a));
-    return { company: r.company, period: r.period, tag: r.tag, totalHours: toHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), byTag: r.byTag.map(t => ({ tag: t.name, hours: toHours(t.minutes) })), byMonth: r.byMonth.map(m => ({ month: m.month, label: m.label, hours: toHours(m.minutes) })), summary: weekly.reportSummaryText(r), availableActivities: r.activities.available, includedActivityIds: r.activities.included.map(x => x.id), completedTasks: r.completedTasks, clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt };
+    return { company: r.company, period: r.period, tag: r.tag, totalHours: toHours(r.totalMinutes), byPerson: r.byPerson.map(p => ({ person: p.name, hours: toHours(p.minutes) })), byTag: r.byTag.map(t => ({ tag: t.name, hours: toHours(t.minutes) })), byTagAll: r.byTagAll.map(t => ({ tag: t.name, hours: toHours(t.minutes) })), tagGroups: r.tagGroups.map(tagGroupOut), sectionBy: r.sectionBy, sections: r.sections?.map(x => ({ name: x.name, hours: toHours(x.minutes), entries: x.entries.length })) ?? null, byMonth: r.byMonth.map(m => ({ month: m.month, label: m.label, hours: toHours(m.minutes) })), summary: weekly.reportSummaryText(r), availableActivities: r.activities.available, includedActivityIds: r.activities.included.map(x => x.id), completedTasks: r.completedTasks, clientTasksOpen: r.clientTasksOpen, teamTasksNext: r.teamTasksNext, month: r.month, alreadySentAt: r.alreadySentAt };
   });
   const sendArgs = {
     note: z.string().optional().describe("Personal note shown at the top of the email"), copyToOwner: z.boolean().optional(),
@@ -333,12 +340,12 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("preview_weekly_report", {
     title: "Preview weekly report", description: "Same as preview_report with period=week. weekStart is any date in the week (Iranian week, Saturday to Friday); defaults to the current week.",
-    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds }), annotations: readOnly,
-  }, ({ companyId, weekStart, activityIds }) => previewReport(companyId, { period: "week", anchor: weekStart, activityIds }));
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds, sectionBy: periodArgs.sectionBy }), annotations: readOnly,
+  }, ({ companyId, weekStart, activityIds, sectionBy }) => previewReport(companyId, { period: "week", anchor: weekStart, activityIds, sectionBy }));
 
   server.registerTool("send_weekly_report", {
     title: "Send weekly report to the client", description: "Same as send_report with period=week: EMAILS the weekly report to the company's client users. Real email to the client: preview first, get the user's confirmation, or use onlyToOwner=true for a review copy.",
-    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds, ...sendArgs }), annotations: outward,
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds, sectionBy: periodArgs.sectionBy, ...sendArgs }), annotations: outward,
   }, ({ companyId, weekStart, ...a }) => sendReport(companyId, { ...a, period: "week", anchor: weekStart }));
 
   server.registerTool("set_primary_client_user", {
@@ -399,7 +406,7 @@ export const mcpHandler = createMcpHandler(server => {
   }, ({ milestoneId, ...args }) => run(() => accounting.createInvoiceFromMilestone(milestoneId, args)));
 
   server.registerTool("update_invoice", {
-    title: "Update invoice", description: "Edit a draft (only the fields you pass change; lines/deductions replace the whole list) or change the status. Issued invoices are locked: only status changes (صادرشده → پرداخت‌شده or باطل). To correct an issued invoice, void it and create a new one. Deleting is done in the web app.",
+    title: "Update invoice", description: "Edit a draft (only the fields you pass change; lines/deductions replace the whole list) or change the status. Issued invoices are locked: only status changes (صادرشده → پرداخت‌شده or باطل). To correct an issued invoice, void it and create a new one.",
     inputSchema: z.object({ invoiceId: id, status: invoiceStatus.optional(), kind: invoiceKind.optional(), companyId: id.optional(), projectId: id.nullable().optional(), issueDate: dateArg.optional(), validDays: z.number().int().min(0).optional(), title: z.string().optional(), notes: z.string().optional(), lines: z.array(lineArg).min(1).optional(), deductions: z.array(deductionArg).optional() }), annotations: write,
   }, ({ invoiceId, ...args }) => run(() => accounting.updateInvoice(invoiceId, args)));
 
@@ -409,7 +416,7 @@ export const mcpHandler = createMcpHandler(server => {
   }, args => run(() => accounting.recordPayment(args)));
 
   server.registerTool("update_payment", {
-    title: "Update payment", description: "Change a recorded payment. Only the fields you pass change. Deleting is done in the web app.",
+    title: "Update payment", description: "Change a recorded payment. Only the fields you pass change.",
     inputSchema: z.object({ paymentId: id, amount: amountArg.optional(), companyId: id.optional(), projectId: id.optional(), invoiceId: id.optional(), paidOn: dateArg.optional(), method: z.enum(accounting.PAYMENT_METHODS).optional(), reference: z.string().optional(), note: z.string().optional() }), annotations: write,
   }, ({ paymentId, ...args }) => run(() => accounting.updatePayment(paymentId, args)));
 
@@ -419,7 +426,7 @@ export const mcpHandler = createMcpHandler(server => {
   }, args => run(() => accounting.addReceivedItem(args)));
 
   server.registerTool("update_received_item", {
-    title: "Update received goods/services", description: "Change a recorded received item. Only the fields you pass change. Deleting is done in the web app.",
+    title: "Update received goods/services", description: "Change a recorded received item. Only the fields you pass change.",
     inputSchema: z.object({ itemId: id, companyId: id.optional(), projectId: id.optional(), title: z.string().optional(), kind: z.enum(accounting.RECEIVED_KINDS).optional(), quantity: z.number().int().min(1).optional(), unitPrice: amountArg.optional(), receivedOn: dateArg.optional(), url: z.string().optional(), note: z.string().optional() }), annotations: write,
   }, ({ itemId, ...args }) => run(() => accounting.updateReceivedItem(itemId, args)));
 
@@ -437,4 +444,32 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Get balances", description: "Per company (and its projects): contract amount, invoiced (issued/paid invoices), received, held deductions, due now on issued invoices, and what is left on the contract. All in rials.",
     inputSchema: z.object({ companyId: id.optional() }), annotations: readOnly,
   }, ({ companyId }) => run(() => accounting.balances(companyId)));
-}, { serverInfo: { name: "rava-crm", version: "1.7.0" }, instructions });
+
+  // ---- delete tools (soft delete, two-step confirm_token) ----
+  const deleteTool = (name: string, kind: SoftKind, fa: string, en: string) => server.registerTool(name, {
+    title: `Delete ${en}`,
+    description: `حذف ${fa} (حذف نرم، قابل بازیابی توسط مالک در دیتابیس؛ فقط مالک). فقط بعد از درخواست صریح کاربر استفاده شود. | Delete a ${en} (soft delete, owner only). Use ONLY after an explicit user request. The first call deletes nothing: it returns a summary and a confirm_token; show the summary to the user and, only after their explicit yes, call again with the same id and the confirm_token.`,
+    inputSchema: z.object({ id, confirm_token: z.string().optional().describe("Token from the first call; only pass it after the user explicitly confirmed") }), annotations: destructive,
+  }, args => run(async () => {
+    const plan = await planDelete(kind, args.id, "owner-mcp");
+    const tokenArgs = { id: args.id };
+    if (!args.confirm_token) return {
+      status: "confirmation_required", willDelete: plan.summary, confirm_token: signConfirm(name, tokenArgs),
+      instruction: "هنوز چیزی حذف نشده. این خلاصه را عیناً به کاربر نشان دهید؛ فقط با تأیید صریح او، همین ابزار را با همان id و confirm_token دوباره صدا بزنید.",
+    };
+    const verdict = await verifyConfirm(name, tokenArgs, args.confirm_token);
+    if (verdict !== "ok") throw new crm.CrmError(confirmError(verdict));
+    const deletedAt = await executeDelete(plan, "owner-mcp");
+    return { status: "deleted", deleted: plan.summary, deletedAt, recoverable: true };
+  }));
+  deleteTool("delete_time_entry", "timeEntry", "یک ثبت ساعت", "time entry");
+  deleteTool("delete_followup", "followup", "یک پیگیری/تسک", "follow-up/task");
+  deleteTool("delete_activity", "activity", "یک فعالیت (یادداشت/جلسه/گفتگو)", "activity");
+  deleteTool("delete_contact", "contact", "یک مخاطب", "contact");
+  deleteTool("delete_project", "project", "یک پروژه (فقط اگر فرزندی ندارد)", "project (only if it has no children)");
+  deleteTool("delete_company", "company", "یک شرکت (فقط اگر پروژه/مخاطب ندارد)", "company (only if it has no projects/contacts)");
+  deleteTool("delete_file", "file", "یک فایل", "file");
+  deleteTool("delete_invoice", "invoice", "یک فاکتور پیش‌نویس (صادرشده حذف نمی‌شود)", "draft invoice (issued ones cannot be deleted)");
+  deleteTool("delete_payment", "payment", "یک پرداخت (از طریق MCP همیشه رد می‌شود)", "payment (always refused over MCP)");
+  deleteTool("delete_received_item", "receivedItem", "یک کالا/خدمت دریافتی", "received item");
+}, { serverInfo: { name: "rava-crm", version: "1.8.0" }, instructions });

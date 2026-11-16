@@ -12,8 +12,12 @@ type Available = { id: number; projectName: string; kind: string; title: string;
 type Preview = {
   period: Period; totalMinutes: number; summary: string; alreadySentAt: string | null;
   clientTasksOpen: { id: number }[]; completedTasks: { id: number }[]; month: { overCap: boolean; label: string };
-  activities: { available: Available[] };
+  activities: { available: Available[] }; tagGroups: { group: string }[];
 };
+
+const NO_SECTION = "none";
+const storageKey = (companyId: number) => `rava.report.sectionBy.${companyId}`;
+const readSection = (companyId: number) => { try { return localStorage.getItem(storageKey(companyId)) || NO_SECTION; } catch { return NO_SECTION; } };
 
 const KINDS: { value: PeriodKind; label: string }[] = [
   { value: "week", label: "هفتگی" }, { value: "month", label: "ماهانه" }, { value: "quarter", label: "فصلی" },
@@ -32,16 +36,24 @@ export function ReportModal({ companyId, companyName, users, mailConfigured, onC
   const [cc, setCc] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [copy, setCopy] = useState(true);
+  const [sectionPick, setSectionPick] = useState(() => readSection(companyId));
   const [force, setForce] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
+  const sectionOptions = [{ value: NO_SECTION, label: "بدون بخش‌بندی" }, ...(preview?.tagGroups ?? []).map(g => ({ value: g.group, label: g.group })), { value: "project", label: "پروژه" }];
+  // A remembered choice that does not exist in this period's data is ignored (but kept for next month).
+  const sectionBy = !preview || sectionOptions.some(o => o.value === sectionPick) ? sectionPick : NO_SECTION;
+  const sectionParam = sectionBy === NO_SECTION ? undefined : sectionBy;
+  const pickSection = (v: string) => { setSectionPick(v); try { localStorage.setItem(storageKey(companyId), v); } catch { /* storage unavailable */ } };
+
   const query = useMemo(() => {
     const q = new URLSearchParams({ companyId: String(companyId), kind });
     if (anchor) q.set("anchor", anchor);
+    if (sectionParam) q.set("sectionBy", sectionParam);
     if (kind === "custom") { if (from) q.set("from", from); if (until) q.set("until", until); }
     return q;
-  }, [companyId, kind, anchor, from, until]);
+  }, [companyId, kind, anchor, from, until, sectionParam]);
 
   const load = useCallback(async () => {
     try {
@@ -61,7 +73,7 @@ export function ReportModal({ companyId, companyName, users, mailConfigured, onC
   async function send(reviewOnly = false) {
     setBusy(true); setError("");
     try {
-      const payload = { companyId, kind, anchor, from: kind === "custom" ? from : undefined, until: kind === "custom" ? until : undefined, activityIds: chosen, note, to, cc: cc.filter(e => e !== to), copyToOwner: copy, force, onlyToOwner: reviewOnly };
+      const payload = { companyId, kind, anchor, from: kind === "custom" ? from : undefined, until: kind === "custom" ? until : undefined, activityIds: chosen, sectionBy: sectionParam, note, to, cc: cc.filter(e => e !== to), copyToOwner: copy, force, onlyToOwner: reviewOnly };
       const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "report.send", payload }) });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "ارسال ممکن نشد");
@@ -87,6 +99,7 @@ export function ReportModal({ companyId, companyName, users, mailConfigured, onC
         <div className="pp-line"><span>مجموع ساعت ثبت‌شده</span><b>{formatHours(preview.totalMinutes)}</b></div>
         {available.length > 0 && <div className="field"><span>فعالیت‌هایی که در گزارش بیایند (یادداشت‌های داخلی؛ فقط موارد تیک‌خورده فرستاده می‌شوند)</span>
           {available.map(a => <label className="weekly-check" key={a.id}><input type="checkbox" checked={acts.includes(a.id)} onChange={e => setActs(p => e.target.checked ? [...p, a.id] : p.filter(x => x !== a.id))} /><span>{a.title} <small>{formatDate(a.date, true)} · {a.projectName} · {digits(a.length)} کاراکتر</small></span></label>)}</div>}
+        <div className="field"><span>بخش‌بندی جزئیات بر اساس</span><Select value={sectionBy} onChange={pickSection} options={sectionOptions} /></div>
         <div><div className="field"><span>خلاصه‌ی خودکار (در ایمیل می‌رود)</span></div><div className="weekly-pre">{preview.summary}</div></div>
         <label className="field"><span>یادداشت شما (اختیاری، بالای ایمیل می‌آید)</span><textarea rows={2} placeholder="مثلاً: این گزارش جمع‌بندی کارهای انجام‌شده تا امروز است." value={note} onChange={e => setNote(e.target.value)} /></label>
         <div className="field"><span>گیرنده‌ی اصلی (To)</span><Select value={to} onChange={v => { setTo(v); setCc(c => c.filter(e => e !== v)); }} placeholder="انتخاب گیرنده" options={users.map(u => ({ value: u.email, label: `${u.name || u.email} — ${u.email}${u.isPrimary ? " (اصلی)" : ""}` }))} /></div>

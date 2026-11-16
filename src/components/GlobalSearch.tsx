@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Building2, ClipboardList, FolderKanban, Search, UsersRound, X } from "lucide-react";
+import { normalizeSearch } from "@/lib/tags";
 
 export type SearchTarget = { section: "projects" | "companies" | "followups" | "contacts"; id: number | null };
 type Item = { key: string; group: string; title: string; sub: string; target: SearchTarget; icon: typeof Search };
@@ -13,7 +14,7 @@ type Source = {
 };
 
 // Normalise Arabic/Persian letter variants and digits so "ي" finds "ی" and "۱" finds "1".
-const norm = (s: string) => s.toLowerCase().replace(/ي/g, "ی").replace(/ك/g, "ک").replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d))).trim();
+const norm = normalizeSearch;
 
 export function GlobalSearch({ data, onPick }: { data: Source; onPick: (t: SearchTarget) => void }) {
   const [q, setQ] = useState("");

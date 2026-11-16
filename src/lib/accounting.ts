@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { companies, invoiceDeductions, invoiceLines, invoices, paymentMilestones, payments, projects, receivedItems, sellerProfile, type InvoiceParty } from "@/db/schema";
-import { and, asc, desc, eq, inArray, like } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import { CrmError, date, has, number, one, oneOf, text, type Input } from "@/lib/crm";
 import { INVOICE_KINDS, INVOICE_STATUSES, PAYMENT_METHODS, RECEIVED_KINDS, SELLER_KINDS } from "@/lib/constants";
 import { todayISO, toJalaliISO } from "@/lib/dates";
@@ -57,7 +57,7 @@ const buyerParty = (c: typeof companies.$inferSelect): InvoiceParty => ({
  * amounts default to percent × contract, and the last installment absorbs rounding so they add up exactly.
  */
 export async function setProjectContract(projectId: number, input: Input) {
-  const project = await one(db.select().from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.");
+  const project = await one(db.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
   const contractAmount = has(input, "contractAmount") ? (text(input.contractAmount) === "" ? null : amount(input.contractAmount, "مبلغ قرارداد")) : project.contractAmount;
   const contractTitle = has(input, "contractTitle") ? text(input.contractTitle) : project.contractTitle;
 
@@ -83,7 +83,7 @@ export async function setProjectContract(projectId: number, input: Input) {
     for (const m of list) if (m.id && !existing.some(e => e.id === m.id)) throw new CrmError("قسط پیدا نشد.");
     const removed = existing.map(e => e.id).filter(id => !keep.has(id));
     if (removed.length) {
-      const used = await tx.select({ id: invoices.id }).from(invoices).where(inArray(invoices.milestoneId, removed));
+      const used = await tx.select({ id: invoices.id }).from(invoices).where(and(inArray(invoices.milestoneId, removed), isNull(invoices.deletedAt)));
       if (used.length) throw new CrmError("برای قسطی که حذف می‌شود فاکتور صادر شده است؛ اول آن فاکتور را باطل یا حذف کنید.");
       await tx.delete(paymentMilestones).where(inArray(paymentMilestones.id, removed));
     }
@@ -103,9 +103,9 @@ export async function setProjectContract(projectId: number, input: Input) {
 
 type Tx = Parameters<Parameters<typeof db.transaction>[0]>[0];
 export async function getContract(projectId: number, tx: Tx | typeof db = db) {
-  const project = await one(tx.select().from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.");
+  const project = await one(tx.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
   const milestones = await tx.select().from(paymentMilestones).where(eq(paymentMilestones.projectId, projectId)).orderBy(asc(paymentMilestones.sort), asc(paymentMilestones.id));
-  const linked = milestones.length ? await tx.select({ id: invoices.id, number: invoices.number, status: invoices.status, milestoneId: invoices.milestoneId }).from(invoices).where(inArray(invoices.milestoneId, milestones.map(m => m.id))) : [];
+  const linked = milestones.length ? await tx.select({ id: invoices.id, number: invoices.number, status: invoices.status, milestoneId: invoices.milestoneId }).from(invoices).where(and(inArray(invoices.milestoneId, milestones.map(m => m.id)), isNull(invoices.deletedAt))) : [];
   return {
     projectId, projectName: project.name, contractAmount: project.contractAmount, contractTitle: project.contractTitle,
     milestones: milestones.map(m => {
@@ -147,10 +147,10 @@ function deductionValues(raw: unknown) {
 
 async function invoiceRefs(tx: Tx, input: Input) {
   const projectId = number(input.projectId) || null;
-  const project = projectId ? await one(tx.select().from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.") : null;
+  const project = projectId ? await one(tx.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.") : null;
   const companyId = number(input.companyId) || project?.companyId || 0;
   if (!companyId) throw new CrmError("شرکت (خریدار) فاکتور را مشخص کنید.");
-  const company = await one(tx.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  const company = await one(tx.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   if (project && project.companyId !== company.id) throw new CrmError("پروژه متعلق به این شرکت نیست.");
   const milestoneId = number(input.milestoneId) || null;
   if (milestoneId) {
@@ -181,7 +181,7 @@ export async function createInvoice(input: Input) {
 /** Draft pre-invoice for a contract installment: license and services lines, plus the social-security deduction on services. */
 export async function createInvoiceFromMilestone(milestoneId: number, input: Input = {}) {
   const m = await one(db.select().from(paymentMilestones).where(eq(paymentMilestones.id, milestoneId)), "قسط پیدا نشد.");
-  const project = await one(db.select().from(projects).where(eq(projects.id, m.projectId)), "پروژه پیدا نشد.");
+  const project = await one(db.select().from(projects).where(and(eq(projects.id, m.projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
   if (!project.companyId) throw new CrmError("پروژه به هیچ شرکتی وصل نیست؛ اول شرکت پروژه را تعیین کنید.");
   const service = Math.round(m.amount * m.servicePercent / 100), license = m.amount - service;
   const share = `سهم ${m.title}${m.percent ? ` (${m.percent.toLocaleString("fa-IR")}٪ مبلغ قرارداد)` : ""}`;
@@ -205,7 +205,7 @@ export async function createInvoiceFromMilestone(milestoneId: number, input: Inp
  * صادرشده → پرداخت‌شده / باطل. Issuing freezes the seller and buyer details into the invoice.
  */
 export async function updateInvoice(id: number, input: Input) {
-  const inv = await one(db.select().from(invoices).where(eq(invoices.id, id)), "فاکتور پیدا نشد.");
+  const inv = await one(db.select().from(invoices).where(and(eq(invoices.id, id), isNull(invoices.deletedAt))), "فاکتور پیدا نشد.");
   const contentKeys = ["kind", "companyId", "projectId", "milestoneId", "issueDate", "validDays", "title", "notes", "lines", "deductions"].filter(k => has(input, k));
   if (contentKeys.length) {
     if (inv.status !== DRAFT) throw new CrmError("فاکتور صادرشده قابل ویرایش نیست؛ فقط وضعیتش تغییر می‌کند. برای اصلاح، آن را باطل کنید و فاکتور تازه بسازید.");
@@ -238,7 +238,7 @@ export async function updateInvoice(id: number, input: Input) {
 }
 
 export async function setInvoiceStatus(id: number, status: string) {
-  const inv = await one(db.select().from(invoices).where(eq(invoices.id, id)), "فاکتور پیدا نشد.");
+  const inv = await one(db.select().from(invoices).where(and(eq(invoices.id, id), isNull(invoices.deletedAt))), "فاکتور پیدا نشد.");
   const next = oneOf(INVOICE_STATUSES, status, inv.status as typeof INVOICE_STATUSES[number]);
   if (next === inv.status) return inv;
   const allowed: Record<string, string[]> = { [DRAFT]: [ISSUED, VOID], [ISSUED]: [PAID, VOID], [PAID]: [ISSUED, VOID], [VOID]: [] };
@@ -261,7 +261,7 @@ async function withDetails(rows: InvoiceRow[]) {
   const [lines, deductions, paid, companyRows, projectRows] = await Promise.all([
     db.select().from(invoiceLines).where(inArray(invoiceLines.invoiceId, ids)).orderBy(asc(invoiceLines.sort), asc(invoiceLines.id)),
     db.select().from(invoiceDeductions).where(inArray(invoiceDeductions.invoiceId, ids)).orderBy(asc(invoiceDeductions.sort), asc(invoiceDeductions.id)),
-    db.select({ invoiceId: payments.invoiceId, amount: payments.amount }).from(payments).where(inArray(payments.invoiceId, ids)),
+    db.select({ invoiceId: payments.invoiceId, amount: payments.amount }).from(payments).where(and(inArray(payments.invoiceId, ids), isNull(payments.deletedAt))),
     db.select({ id: companies.id, name: companies.name }).from(companies).where(inArray(companies.id, [...new Set(rows.map(r => r.companyId))])),
     db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, [...new Set(rows.map(r => r.projectId).filter((x): x is number => !!x))].concat(0))),
   ]);
@@ -274,20 +274,20 @@ async function withDetails(rows: InvoiceRow[]) {
 export type InvoiceDetail = Awaited<ReturnType<typeof withDetails>>[number];
 
 export async function listInvoices(filter: { companyId?: number; projectId?: number; status?: string; kind?: string } = {}) {
-  const c = [];
+  const c = [isNull(invoices.deletedAt)];
   if (filter.companyId) c.push(eq(invoices.companyId, filter.companyId));
   if (filter.projectId) c.push(eq(invoices.projectId, filter.projectId));
   if (filter.status) c.push(eq(invoices.status, filter.status));
   if (filter.kind) c.push(eq(invoices.kind, filter.kind));
-  return withDetails(await db.select().from(invoices).where(c.length ? and(...c) : undefined).orderBy(desc(invoices.issueDate), desc(invoices.id)));
+  return withDetails(await db.select().from(invoices).where(and(...c)).orderBy(desc(invoices.issueDate), desc(invoices.id)));
 }
 
 export async function getInvoice(id: number) {
-  const [inv] = await withDetails([await one(db.select().from(invoices).where(eq(invoices.id, id)), "فاکتور پیدا نشد.")]);
+  const [inv] = await withDetails([await one(db.select().from(invoices).where(and(eq(invoices.id, id), isNull(invoices.deletedAt))), "فاکتور پیدا نشد.")]);
   // Drafts show the live details; issued invoices keep what was frozen when they were issued.
   const seller = inv.sellerSnapshot ?? sellerParty(await getSeller());
   const buyer = inv.buyerSnapshot ?? buyerParty(await one(db.select().from(companies).where(eq(companies.id, inv.companyId)), "شرکت پیدا نشد."));
-  const invoicePayments = await db.select().from(payments).where(eq(payments.invoiceId, id)).orderBy(asc(payments.paidOn));
+  const invoicePayments = await db.select().from(payments).where(and(eq(payments.invoiceId, id), isNull(payments.deletedAt))).orderBy(asc(payments.paidOn));
   return { ...inv, seller, buyer, payments: invoicePayments, pdfPath: `/api/invoice/${id}?pdf=1` };
 }
 
@@ -297,9 +297,9 @@ async function paymentValues(input: Input, partial: boolean) {
   const v: Partial<typeof payments.$inferInsert> = {};
   if (!partial || has(input, "invoiceId") || has(input, "projectId") || has(input, "companyId")) {
     const invoiceId = number(input.invoiceId) || null;
-    const inv = invoiceId ? await one(db.select().from(invoices).where(eq(invoices.id, invoiceId)), "فاکتور پیدا نشد.") : null;
+    const inv = invoiceId ? await one(db.select().from(invoices).where(and(eq(invoices.id, invoiceId), isNull(invoices.deletedAt))), "فاکتور پیدا نشد.") : null;
     const projectId = number(input.projectId) || inv?.projectId || null;
-    const project = projectId ? await one(db.select().from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.") : null;
+    const project = projectId ? await one(db.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.") : null;
     const companyId = number(input.companyId) || inv?.companyId || project?.companyId || 0;
     if (!companyId) throw new CrmError("شرکت پرداخت‌کننده را مشخص کنید.");
     if (inv && inv.companyId !== companyId) throw new CrmError("فاکتور متعلق به این شرکت نیست.");
@@ -328,7 +328,7 @@ export async function recordPayment(input: Input) {
   return row;
 }
 export async function updatePayment(id: number, input: Input) {
-  const before = await one(db.select().from(payments).where(eq(payments.id, id)), "پرداخت پیدا نشد.");
+  const before = await one(db.select().from(payments).where(and(eq(payments.id, id), isNull(payments.deletedAt))), "پرداخت پیدا نشد.");
   const row = await one(db.update(payments).set(await paymentValues(input, true)).where(eq(payments.id, id)).returning(), "پرداخت پیدا نشد.");
   await syncPaidStatus(before.invoiceId);
   if (row.invoiceId !== before.invoiceId) await syncPaidStatus(row.invoiceId);
@@ -337,13 +337,13 @@ export async function updatePayment(id: number, input: Input) {
 export async function afterPaymentDeleted(invoiceId: number | null) { await syncPaidStatus(invoiceId); }
 
 export async function listPayments(filter: { companyId?: number; projectId?: number; invoiceId?: number } = {}) {
-  const c = [];
+  const c = [isNull(payments.deletedAt)];
   if (filter.companyId) c.push(eq(payments.companyId, filter.companyId));
   if (filter.projectId) c.push(eq(payments.projectId, filter.projectId));
   if (filter.invoiceId) c.push(eq(payments.invoiceId, filter.invoiceId));
   const rows = await db.select({ payment: payments, companyName: companies.name, invoiceNumber: invoices.number })
     .from(payments).innerJoin(companies, eq(payments.companyId, companies.id)).leftJoin(invoices, eq(payments.invoiceId, invoices.id))
-    .where(c.length ? and(...c) : undefined).orderBy(desc(payments.paidOn), desc(payments.id));
+    .where(and(...c)).orderBy(desc(payments.paidOn), desc(payments.id));
   return rows.map(r => ({ ...r.payment, companyName: r.companyName, invoiceNumber: r.invoiceNumber ?? "" }));
 }
 
@@ -353,10 +353,10 @@ async function receivedValues(input: Input, partial: boolean) {
   const v: Partial<typeof receivedItems.$inferInsert> = {};
   if (!partial || has(input, "companyId") || has(input, "projectId")) {
     const projectId = number(input.projectId) || null;
-    const project = projectId ? await one(db.select().from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.") : null;
+    const project = projectId ? await one(db.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.") : null;
     const companyId = number(input.companyId) || project?.companyId || 0;
     if (!companyId) throw new CrmError("شرکت طرف تهاتر را مشخص کنید.");
-    await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+    await one(db.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
     if (project && project.companyId !== companyId) throw new CrmError("پروژه متعلق به این شرکت نیست.");
     Object.assign(v, { companyId, projectId });
   }
@@ -372,15 +372,15 @@ export async function addReceivedItem(input: Input) {
   return one(db.insert(receivedItems).values(await receivedValues(input, false) as typeof receivedItems.$inferInsert).returning(), "ثبت ممکن نشد.");
 }
 export async function updateReceivedItem(id: number, input: Input) {
-  return one(db.update(receivedItems).set(await receivedValues(input, true)).where(eq(receivedItems.id, id)).returning(), "مورد پیدا نشد.");
+  return one(db.update(receivedItems).set(await receivedValues(input, true)).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))).returning(), "مورد پیدا نشد.");
 }
 export async function listReceivedItems(filter: { companyId?: number; projectId?: number } = {}) {
-  const c = [];
+  const c = [isNull(receivedItems.deletedAt)];
   if (filter.companyId) c.push(eq(receivedItems.companyId, filter.companyId));
   if (filter.projectId) c.push(eq(receivedItems.projectId, filter.projectId));
   const rows = await db.select({ item: receivedItems, companyName: companies.name, projectName: projects.name }).from(receivedItems)
     .innerJoin(companies, eq(receivedItems.companyId, companies.id)).leftJoin(projects, eq(receivedItems.projectId, projects.id))
-    .where(c.length ? and(...c) : undefined)
+    .where(and(...c))
     .orderBy(desc(receivedItems.receivedOn), desc(receivedItems.id));
   return rows.map(r => ({ ...r.item, total: r.item.quantity * r.item.unitPrice, companyName: r.companyName, projectName: r.projectName ?? "" }));
 }
@@ -393,10 +393,10 @@ export async function listReceivedItems(filter: { companyId?: number; projectId?
  */
 export async function balances(companyId?: number) {
   const [companyRows, projectRows, invoiceRows, paymentRows, receivedRows] = await Promise.all([
-    db.select().from(companies).where(companyId ? eq(companies.id, companyId) : undefined).orderBy(asc(companies.name)),
-    db.select().from(projects).where(companyId ? eq(projects.companyId, companyId) : undefined),
+    db.select().from(companies).where(and(isNull(companies.deletedAt), companyId ? eq(companies.id, companyId) : undefined)).orderBy(asc(companies.name)),
+    db.select().from(projects).where(and(isNull(projects.deletedAt), companyId ? eq(projects.companyId, companyId) : undefined)),
     listInvoices({ companyId }),
-    db.select().from(payments).where(companyId ? eq(payments.companyId, companyId) : undefined),
+    db.select().from(payments).where(and(isNull(payments.deletedAt), companyId ? eq(payments.companyId, companyId) : undefined)),
     listReceivedItems({ companyId }),
   ]);
   const live = invoiceRows.filter(i => i.status === ISSUED || i.status === PAID);
@@ -423,7 +423,7 @@ export async function balances(companyId?: number) {
 export async function getAccountingData() {
   const [seller, milestones, invoiceRows, paymentRows, receivedRows, balanceRows] = await Promise.all([
     getSeller(),
-    db.select().from(paymentMilestones).orderBy(asc(paymentMilestones.projectId), asc(paymentMilestones.sort), asc(paymentMilestones.id)),
+    db.select({ m: paymentMilestones }).from(paymentMilestones).innerJoin(projects, eq(paymentMilestones.projectId, projects.id)).where(isNull(projects.deletedAt)).then(r => r.map(x => x.m)).then(r => r.sort((a, b) => a.projectId - b.projectId || a.sort - b.sort || a.id - b.id)),
     listInvoices(),
     listPayments(),
     listReceivedItems(),

@@ -3,6 +3,7 @@ import { db } from "@/db";
 import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { activities, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
+import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
 import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
@@ -30,7 +31,7 @@ async function entryValues(input: Input, partial: boolean) {
   if (!partial || has(input, "projectId")) {
     const projectId = number(input.projectId);
     if (!projectId) throw new CrmError("انتخاب پروژه الزامی است.");
-    await one(db.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)), "پروژه پیدا نشد.");
+    await one(db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
     v.projectId = projectId;
   }
   if (!partial || has(input, "person")) { v.person = text(input.person); if (!v.person) throw new CrmError("نام نفر الزامی است."); }
@@ -56,7 +57,7 @@ export async function updateTimeEntry(id: number, input: Input) {
 
 export type TimeFilter = { companyId?: number; projectId?: number; person?: string; tag?: string; month?: string; from?: string; to?: string };
 export async function listTimeEntries(f: TimeFilter = {}) {
-  const conditions = [];
+  const conditions = [isNull(timeEntries.deletedAt), isNull(projects.deletedAt)];
   if (f.companyId) conditions.push(eq(projects.companyId, f.companyId));
   if (f.projectId) conditions.push(eq(timeEntries.projectId, f.projectId));
   if (f.person) conditions.push(eq(timeEntries.person, f.person));
@@ -64,7 +65,7 @@ export async function listTimeEntries(f: TimeFilter = {}) {
   if (f.to) conditions.push(lte(timeEntries.workDate, f.to));
   const rows = await db.select({ entry: timeEntries, projectName: projects.name, companyId: projects.companyId, companyName: companies.name })
     .from(timeEntries).innerJoin(projects, eq(timeEntries.projectId, projects.id)).leftJoin(companies, eq(projects.companyId, companies.id))
-    .where(conditions.length ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .orderBy(desc(timeEntries.workDate), desc(timeEntries.id));
   return rows.map(r => ({ ...r.entry, projectName: r.projectName, companyId: r.companyId, companyName: r.companyName ?? "" }))
     .filter(e => !f.month || jalaliMonth(e.workDate) === f.month)
@@ -78,12 +79,61 @@ function group(entries: Entry[], key: (e: Entry) => string) {
   return [...map].map(([name, minutes]) => ({ name, minutes })).sort((a, b) => b.minutes - a.minutes);
 }
 
-/** Minutes per tag (an entry with several tags counts under each, so tag totals can add up to more than the total); untagged entries are listed under «بدون برچسب» once any tag is in use. */
-export function groupByTag(entries: Entry[]) {
+/** Minutes per tag, old behaviour: every raw tag (grouped ones like «نوع: جلسه» included). An entry with several tags counts under each; untagged entries are listed under «بدون برچسب» once any tag is in use. */
+export function groupByTagAll(entries: Entry[]) {
   if (!entries.some(e => e.tags.length)) return [];
   const map = new Map<string, number>();
   for (const e of entries) for (const t of e.tags.length ? e.tags : [UNTAGGED]) map.set(t, (map.get(t) ?? 0) + e.minutes);
   return [...map].map(([name, minutes]) => ({ name, minutes })).sort((a, b) => b.minutes - a.minutes);
+}
+
+/** Minutes per PLAIN tag (no «group: value» tags; those are in tagGroups). Entries with no tag at all are listed under «بدون برچسب» once any plain tag is in use. */
+export function groupByTag(entries: Entry[]) {
+  const plain = (e: Entry) => [...new Set(e.tags.map(parseTag).filter(p => p.group === null && p.value).map(p => p.value))];
+  if (!entries.some(e => plain(e).length)) return [];
+  const map = new Map<string, number>();
+  for (const e of entries) for (const t of e.tags.length ? plain(e) : [UNTAGGED]) map.set(t, (map.get(t) ?? 0) + e.minutes);
+  return [...map].map(([name, minutes]) => ({ name, minutes })).sort((a, b) => b.minutes - a.minutes);
+}
+
+export type TagGroupRows = { group: string; rows: { name: string; minutes: number }[]; missingMinutes: number; hasOverlap: boolean };
+
+/** One breakdown per tag group («نوع», «درخواست»…) found in the entries. An entry with two values of one group counts under both (hasOverlap); an entry without the group goes to missingMinutes. */
+export function buildTagGroups(entries: Entry[]): TagGroupRows[] {
+  const names = new Set<string>();
+  for (const e of entries) for (const t of e.tags) { const g = parseTag(t).group; if (g) names.add(g); }
+  return [...names].map(group => {
+    const map = new Map<string, number>();
+    let missingMinutes = 0, hasOverlap = false;
+    for (const e of entries) {
+      const values = groupValues(e.tags, group);
+      if (!values.length) { missingMinutes += e.minutes; continue; }
+      if (values.length > 1) hasOverlap = true;
+      for (const v of values) map.set(v, (map.get(v) ?? 0) + e.minutes);
+    }
+    return { group, rows: [...map].map(([name, minutes]) => ({ name, minutes })).sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name, "fa")), missingMinutes, hasOverlap };
+  }).sort((a, b) => b.rows.reduce((x, r) => x + r.minutes, 0) - a.rows.reduce((x, r) => x + r.minutes, 0) || a.group.localeCompare(b.group, "fa"));
+}
+
+export const OTHER_SECTION = "سایر";
+export type ReportSection = { name: string; minutes: number; isOther: boolean; entries: Entry[] };
+
+/** Splits entries into sections so every entry is in exactly ONE section (the sum of sections equals the total). By group: the alphabetically first value decides; no value → «سایر». By `tag:X`: entries with that plain tag vs «سایر». Sorted by hours, «سایر» last. */
+export function buildSections(entries: Entry[], by: SectionBy): ReportSection[] {
+  const buckets = new Map<string, Entry[]>();
+  const other: Entry[] = [];
+  for (const e of entries) {
+    let name: string | undefined;
+    if (by.kind === "project") name = e.projectName || undefined;
+    else if (by.kind === "group") name = groupValues(e.tags, by.key)[0];
+    else name = e.tags.some(t => { const p = parseTag(t); return p.group === null && p.value === by.key; }) ? by.key : undefined;
+    if (name === undefined) other.push(e); else buckets.set(name, [...(buckets.get(name) ?? []), e]);
+  }
+  const sum = (list: Entry[]) => list.reduce((a, e) => a + e.minutes, 0);
+  const sections: ReportSection[] = [...buckets].map(([name, list]) => ({ name, minutes: sum(list), isOther: false, entries: list }))
+    .sort((a, b) => b.minutes - a.minutes || a.name.localeCompare(b.name, "fa"));
+  if (other.length) sections.push({ name: OTHER_SECTION, minutes: sum(other), isOther: true, entries: other });
+  return sections;
 }
 
 /** Every tag already used (most used first), for suggestions. */
@@ -91,11 +141,11 @@ export async function listTags() {
   const entries = await listTimeEntries();
   const map = new Map<string, number>();
   for (const e of entries) for (const t of e.tags) map.set(t, (map.get(t) ?? 0) + 1);
-  return [...map].sort((a, b) => b[1] - a[1]).map(([name]) => name);
+  return [...map].sort((a, b) => b[1] - a[1]).map(([name, uses]) => ({ name, uses }));
 }
 
 export async function getTimeSummary(companyId: number, month?: string, tag?: string) {
-  const company = await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  const company = await one(db.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   const entries = await listTimeEntries({ companyId });
   const key = month || currentMonth();
   const monthAll = entries.filter(e => jalaliMonth(e.workDate) === key);
@@ -110,7 +160,7 @@ export async function getTimeSummary(companyId: number, month?: string, tag?: st
     totalMinutes: entries.reduce((a, e) => a + e.minutes, 0), monthMinutes, capMinutes,
     overCap: capMinutes !== null && monthMinutes > capMinutes,
     tag: tag?.trim() || null, tagMinutes: tag ? inMonth.reduce((a, e) => a + e.minutes, 0) : null,
-    byPerson: group(inMonth, e => e.person), byProject: group(inMonth, e => e.projectName), byTag: groupByTag(monthAll), months,
+    byPerson: group(inMonth, e => e.person), byProject: group(inMonth, e => e.projectName), byTag: groupByTag(monthAll), byTagAll: groupByTagAll(monthAll), tagGroups: buildTagGroups(monthAll), months,
   };
 }
 
@@ -130,7 +180,7 @@ export async function listClientUsers(companyId: number) {
 export async function inviteClientUser(companyId: number, emailInput: unknown, name: unknown) {
   const email = text(emailInput).toLowerCase();
   if (!EMAIL.test(email)) throw new CrmError("ایمیل نامعتبر است.");
-  await one(db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  await one(db.select({ id: companies.id }).from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   const hasPrimary = (await db.select({ id: clientUsers.id }).from(clientUsers).where(and(eq(clientUsers.companyId, companyId), eq(clientUsers.isPrimary, true))).limit(1)).length > 0;
   const [row] = await db.insert(clientUsers).values({ companyId, email, name: text(name), isPrimary: !hasPrimary }).onConflictDoNothing().returning();
   if (!row) throw new CrmError("این ایمیل از قبل برای این شرکت ثبت شده است.");
@@ -184,7 +234,7 @@ export async function consumeLoginToken(token: string) {
 /** Companies a client email may open. */
 export async function clientCompanies(email: string) {
   return db.select({ companyId: companies.id, name: companies.name }).from(clientUsers)
-    .innerJoin(companies, eq(clientUsers.companyId, companies.id)).where(eq(clientUsers.email, email.toLowerCase())).orderBy(asc(companies.name));
+    .innerJoin(companies, eq(clientUsers.companyId, companies.id)).where(and(eq(clientUsers.email, email.toLowerCase()), isNull(companies.deletedAt))).orderBy(asc(companies.name));
 }
 async function clientUser(email: string, companyId: number) {
   return one(db.select().from(clientUsers).where(and(eq(clientUsers.email, email.toLowerCase()), eq(clientUsers.companyId, companyId))), "به این شرکت دسترسی ندارید.");
@@ -211,7 +261,7 @@ export async function getReportStatus(companyId: number, month: string) {
 async function sharedTasks(companyId: number) {
   const rows = await db.select({ task: followups, projectName: projects.name }).from(followups)
     .innerJoin(projects, eq(followups.projectId, projects.id))
-    .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true)))
+    .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true), isNull(followups.deletedAt), isNull(projects.deletedAt)))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   // Only the fields a client may see.
   return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
@@ -262,13 +312,13 @@ export async function addClientComment(email: string, companyId: number, c: Comm
   return { ...row, companyName: company?.name ?? "" };
 }
 export async function addOwnerComment(companyId: number, c: CommentInput & { authorName?: string }) {
-  await one(db.select({ id: companies.id }).from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  await one(db.select({ id: companies.id }).from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   return insertComment(companyId, c, { kind: "owner", name: text(c.authorName) || OWNER_NAME });
 }
 
 /** A client ticks off (or reopens) a task that is theirs and shared with them. */
 export async function clientToggleTask(email: string, taskId: number, isDone: boolean) {
-  const [row] = await db.select({ task: followups, companyId: projects.companyId }).from(followups).innerJoin(projects, eq(followups.projectId, projects.id)).where(eq(followups.id, taskId));
+  const [row] = await db.select({ task: followups, companyId: projects.companyId }).from(followups).innerJoin(projects, eq(followups.projectId, projects.id)).where(and(eq(followups.id, taskId), isNull(followups.deletedAt), isNull(projects.deletedAt)));
   if (!row || !row.companyId) throw new CrmError("کار پیدا نشد.");
   const user = await clientUser(email, row.companyId);
   if (row.task.ownerSide !== "client" || !row.task.sharedWithClient) throw new CrmError("این کار برعهده‌ی شما نیست.");
@@ -279,21 +329,21 @@ export async function clientToggleTask(email: string, taskId: number, isDone: bo
 /* ---------- reports: week / month / season / whole engagement / custom range ---------- */
 
 /** `until` is the end of a custom period (not the email recipient). */
-export type ReportOptions = { kind?: PeriodKind; anchor?: string; from?: string; until?: string; activityIds?: number[]; tag?: string };
+export type ReportOptions = { kind?: PeriodKind; anchor?: string; from?: string; until?: string; activityIds?: number[]; tag?: string; sectionBy?: string };
 
 export async function buildReport(companyId: number, opts: ReportOptions = {}) {
-  const company = await one(db.select().from(companies).where(eq(companies.id, companyId)), "شرکت پیدا نشد.");
+  const company = await one(db.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   const kind = opts.kind ?? "week";
   // Dates may arrive as Jalali ("1405-08-03") or Gregorian; everything below works with Gregorian "YYYY-MM-DD".
   opts = { ...opts, anchor: date(opts.anchor) || undefined, from: date(opts.from) || undefined, until: date(opts.until) || undefined };
   if (kind === "custom" && opts.from && opts.until && opts.from > opts.until) throw new CrmError("تاریخ شروع باید قبل از تاریخ پایان باشد.");
 
   const allActivities = await db.select({ a: activities, projectName: projects.name }).from(activities)
-    .innerJoin(projects, eq(activities.projectId, projects.id)).where(eq(projects.companyId, companyId)).orderBy(asc(activities.createdAt));
+    .innerJoin(projects, eq(activities.projectId, projects.id)).where(and(eq(projects.companyId, companyId), isNull(activities.deletedAt), isNull(projects.deletedAt))).orderBy(asc(activities.createdAt));
   const allEntries = await listTimeEntries({ companyId });
   let period: Period;
   if (kind === "all" || (kind === "custom" && !opts.from)) {
-    const projectRows = await db.select({ createdAt: projects.createdAt }).from(projects).where(eq(projects.companyId, companyId));
+    const projectRows = await db.select({ createdAt: projects.createdAt }).from(projects).where(and(eq(projects.companyId, companyId), isNull(projects.deletedAt)));
     const firsts = [...projectRows.map(p => dateToISO(p.createdAt)), ...allActivities.map(x => dateToISO(x.a.createdAt)), ...allEntries.map(e => e.workDate)].sort();
     period = periodRange(kind, { from: opts.from || firsts[0] || todayISO(), to: opts.until });
   } else period = periodRange(kind, { anchor: opts.anchor, from: opts.from, to: opts.until });
@@ -303,6 +353,8 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
   const tag = opts.tag?.trim() || null;
   const entries = tag ? periodEntries.filter(e => tag === UNTAGGED ? e.tags.length === 0 : e.tags.includes(tag)) : periodEntries;
   const totalMinutes = entries.reduce((a, e) => a + e.minutes, 0);
+  const sectionBy = parseSectionBy(opts.sectionBy);
+  const sections = sectionBy ? buildSections(entries, sectionBy) : null;
   const projectsWork = group(entries, e => e.projectName).map(p => {
     const seen = new Set<string>();
     const items = entries.filter(e => e.projectName === p.name).map(e => e.description.trim()).filter(d => d && !seen.has(d) && seen.add(d));
@@ -325,7 +377,7 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
   return {
     company: { id: company.id, name: company.name, approvalNotRequired: company.approvalNotRequired },
     period, week: { start: period.start, end: period.end },
-    tag, entries, totalMinutes, byPerson: group(entries, e => e.person), byTag: groupByTag(entries), projects: projectsWork, byMonth, approvals,
+    tag, entries, totalMinutes, byPerson: group(entries, e => e.person), byTag: groupByTag(entries), byTagAll: groupByTagAll(entries), tagGroups: buildTagGroups(entries), sectionBy, sections, projects: projectsWork, byMonth, approvals,
     activities: { available, included },
     completedTasks,
     clientTasksOpen: tasks.filter(t => t.ownerSide === "client" && !t.isDone),

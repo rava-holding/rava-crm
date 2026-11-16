@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { ArrowRight, BadgeCheck, ChevronLeft, ChevronRight, FileText, Mail } from "lucide-react";
+import { ArrowRight, BadgeCheck, CalendarDays, ChevronLeft, ChevronRight, Clock, FileText, ListChecks, Mail, Users } from "lucide-react";
+import { ChartCard, DonutChart, HBarList, TimelineChart, type Bin } from "@/components/ReportCharts";
 import { Loader } from "@/components/Loader";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
 import { Select } from "@/components/Select";
@@ -14,7 +15,8 @@ type Report = {
   approvals: { month: string; label: string; minutes: number; approval: { by: string; changedSince: boolean } | null }[];
   month: { label: string; minutes: number; capMinutes: number | null; overCap: boolean };
   company: { approvalNotRequired: boolean };
-  charts: { timeline: string; people: string; projects: string; tags: string } | null;
+  charts: object | null;
+  timeline: { unit: "day" | "week" | "month"; title: string; bins: Bin[] };
 };
 
 const KINDS: { value: PeriodKind; label: string }[] = [
@@ -69,18 +71,19 @@ export function CompanyReportsPage({ companyId, onSend }: { companyId: number; o
     </section>
 
     {!report ? (error ? null : <div className="loading-state"><Loader /></div>) : <>
-      <div className="stats-grid cp-stats">
-        <div className="stat-card"><div className="stat-label">مجموع ساعت بازه</div><div className="stat-value">{formatHours(report.totalMinutes)}<span className="unit">ساعت</span></div></div>
-        <div className="stat-card"><div className="stat-label">ساعت {report.month.label}</div><div className="stat-value">{formatHours(report.month.minutes)}<span className="unit">ساعت</span></div>{report.month.capMinutes ? <div className="stat-note">از سقف {formatHours(report.month.capMinutes)}{report.month.overCap ? " — از سقف گذشته" : ""}</div> : null}</div>
-        <div className="stat-card"><div className="stat-label">تعداد ورودی</div><div className="stat-value">{digits(report.entries.length)}</div></div>
-        <div className="stat-card"><div className="stat-label">نفرات فعال</div><div className="stat-value">{digits(report.byPerson.length)}</div></div>
+      <div className="stats-grid cp-stats rp-stats">
+        <div className="stat-card rp-stat"><span className="rp-stat-icon"><Clock size={18} /></span><div className="stat-label">مجموع ساعت بازه</div><div className="stat-value">{formatHours(report.totalMinutes)}<span className="unit">ساعت</span></div></div>
+        <div className="stat-card rp-stat"><span className="rp-stat-icon"><CalendarDays size={18} /></span><div className="stat-label">ساعت {report.month.label}</div><div className="stat-value">{formatHours(report.month.minutes)}<span className="unit">ساعت</span></div>
+          {report.month.capMinutes ? <div className="rp-cap"><div className="progress-track"><div className={report.month.overCap ? "over" : ""} style={{ width: `${Math.min(100, (report.month.minutes / report.month.capMinutes) * 100)}%` }} /></div><div className="stat-note">از سقف {formatHours(report.month.capMinutes)}{report.month.overCap ? " — از سقف گذشته" : ""}</div></div> : null}</div>
+        <div className="stat-card rp-stat"><span className="rp-stat-icon"><ListChecks size={18} /></span><div className="stat-label">تعداد ورودی</div><div className="stat-value">{digits(report.entries.length)}</div></div>
+        <div className="stat-card rp-stat"><span className="rp-stat-icon"><Users size={18} /></span><div className="stat-label">نفرات فعال</div><div className="stat-value">{digits(report.byPerson.length)}</div></div>
       </div>
 
-      {report.charts ? <div className="rp-charts">
-        <section className="panel detail-panel rp-wide" dangerouslySetInnerHTML={{ __html: report.charts.timeline }} />
-        {report.charts.people && <section className="panel detail-panel" dangerouslySetInnerHTML={{ __html: report.charts.people }} />}
-        {report.charts.projects && <section className="panel detail-panel" dangerouslySetInnerHTML={{ __html: report.charts.projects }} />}
-        {report.charts.tags && <section className="panel detail-panel" dangerouslySetInnerHTML={{ __html: report.charts.tags }} />}
+      {report.totalMinutes > 0 ? <div className="rp-charts">
+        <ChartCard wide title={report.timeline.title} hint={report.period.label}><TimelineChart bins={report.timeline.bins} /></ChartCard>
+        {report.byPerson.length > 0 && <ChartCard title="سهم هر نفر"><DonutChart items={report.byPerson} /></ChartCard>}
+        {report.projects.length > 0 && <ChartCard title="سهم هر پروژه"><HBarList items={report.projects} /></ChartCard>}
+        {report.byTag.length > 0 && <ChartCard title="به تفکیک برچسب"><HBarList items={report.byTag} /></ChartCard>}
       </div> : <section className="panel detail-panel"><p className="company-notes">در این بازه ساعتی ثبت نشده است.</p></section>}
 
       {!noApproval && report.approvals.length > 1 && <section className="panel detail-panel"><div className="panel-head"><div><h2>وضعیت تایید ماه‌ها</h2></div></div>
@@ -89,7 +92,7 @@ export function CompanyReportsPage({ companyId, onSend }: { companyId: number; o
 
       <section className="panel detail-panel"><div className="panel-head"><div><h2>ورودی‌ها</h2><p>هر ردیف یک بازه‌ی کار ثبت‌شده است.</p></div></div>
         {rows.length ? <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th></tr></thead>
-          <tbody>{rows.map(e => <tr key={e.id}><td>{formatDate(e.workDate)}</td><td>{e.person}</td><td>{e.projectName}</td><td>{formatHours(e.minutes)}</td><td>{e.description}{e.tags.map(t => <span className="badge-shared" key={t}>{t}</span>)}</td></tr>)}</tbody></table></div>
+          <tbody>{rows.map(e => <tr key={e.id}><td>{formatDate(e.workDate)}</td><td>{e.person}</td><td>{e.projectName}</td><td className="cp-num">{formatHours(e.minutes)}</td><td>{e.description}{e.tags.map(t => <span className="badge-shared" key={t}>{t}</span>)}</td></tr>)}</tbody><tfoot><tr><td colSpan={3}>جمع</td><td className="cp-num">{formatHours(report.totalMinutes)}</td><td /></tr></tfoot></table></div>
           : <p className="company-notes">ورودی‌ای در این بازه نیست.</p>}</section>
     </>}
   </div>;

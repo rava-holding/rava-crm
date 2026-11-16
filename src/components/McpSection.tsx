@@ -40,6 +40,8 @@ const examples = [
   "گزارش این هفته‌ی «شرکت» رو پیش‌نمایش بده؛ اگه خوب بود بفرست برای کارفرما.",
   "یه گزارش جامع از همه‌ی کارهای انجام‌شده برای «شرکت» آماده کن و اول فقط برای خودم بفرست.",
   "گزارش ماهانه (یا فصلی) «شرکت» رو پیش‌نمایش بده.",
+  "گزارش ماهانه «شرکت» رو با بخش‌بندی بر اساس نوع کار (برچسب «نوع») پیش‌نمایش بده؛ هر بخش جمع ساعت خودش رو داشته باشه.",
+  "امروز ۲ ساعت جلسه با سهیل روی پروژه‌ی «...» داشتم؛ با برچسب‌های «درخواست: سهیل» و «نوع: جلسه» ثبت کن.",
   "کارفرما چی تایید کرده یا کامنت گذاشته؟",
   "قرارداد پروژه‌ی «...» رو ۷۰۰ میلیون تومان با سه قسط ۲۰، ۴۵ و ۳۵ درصد ثبت کن و پیش‌فاکتور قسط اول رو بساز.",
   "از «شرکت» امروز ۱۳۸ میلیون تومان بابت پیش‌فاکتور «...» واریز شد؛ ثبتش کن.",
@@ -118,7 +120,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
       <div className="mcp-panel-head"><div className="mcp-icon"><PlugZap size={20} /></div><div><h2>آدرس اتصال</h2><p>برای Claude.ai و ChatGPT همین آدرس کافی است.</p></div>
         <button type="button" className="icon-button bordered" data-tip={reveal ? "پنهان کردن" : "نمایش"} onClick={() => setReveal(v => !v)}>{reveal ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
       <CodeBlock text={url} mask={reveal ? url : masked} onCopied={onCopied} />
-      <div className="mcp-warning"><ShieldAlert size={15} />هر کسی این آدرس را داشته باشد به CRM دسترسی دارد (بدون امکان حذف). آن را جایی منتشر نکن.</div>
+      <div className="mcp-warning"><ShieldAlert size={15} />هر کسی این آدرس را داشته باشد به CRM دسترسی دارد (از جمله حذف نرم رکوردها با تأیید دومرحله‌ای). آن را جایی منتشر نکن.</div>
     </section>
 
     <div className="mcp-grid">

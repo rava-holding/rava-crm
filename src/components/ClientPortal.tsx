@@ -16,7 +16,7 @@ type Task = { id: number; title: string; dueDate: string; isDone: boolean; prior
 type Report = {
   viewer: { name: string; email: string }; company: { id: number; name: string; monthlyCapHours: number | null; approvalNotRequired: boolean };
   month: string; monthLabel: string; totalMinutes: number; monthMinutes: number; capMinutes: number | null; overCap: boolean;
-  byPerson: Group[]; byProject: Group[]; byTag: Group[]; months: { month: string; label: string; minutes: number }[];
+  byPerson: Group[]; byProject: Group[]; byTag: Group[]; tagGroups: { group: string; rows: Group[]; missingMinutes: number }[]; months: { month: string; label: string; minutes: number }[];
   entries: { id: number; workDate: string; person: string; projectName: string; minutes: number; description: string; tags: string[] }[];
   tasks: Task[]; comments: Comment[];
   approval: { by: string; email: string; at: string; approvedMinutes: number; changedSince: boolean } | null;
@@ -87,6 +87,7 @@ export function ClientPortal({ companyId }: { companyId: number }) {
           <div className="stat-card"><div className="stat-label">مجموع کل</div><div className="stat-value">{formatHours(data.totalMinutes)}<span className="unit">ساعت</span></div><div className="stat-foot">از ابتدای همکاری</div></div>
           <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک نفر</div>{data.byPerson.length ? data.byPerson.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>) : <div className="stat-foot">—</div>}</div>
           <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک پروژه</div>{data.byProject.length ? data.byProject.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>) : <div className="stat-foot">—</div>}</div>
+          {data.tagGroups.map(g => <div className="stat-card cp-list-card" key={g.group}><div className="stat-label">به تفکیک {g.group}</div>{g.rows.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>)}{g.missingMinutes > 0 && <div className="cp-row"><span>بدون {g.group}</span><b>{formatHours(g.missingMinutes)}<span className="unit">ساعت</span></b></div>}</div>)}
           {data.byTag.length > 0 && <div className="stat-card cp-list-card"><div className="stat-label">به تفکیک برچسب</div>{data.byTag.map(p => <div className="cp-row" key={p.name}><span>{p.name}</span><b>{formatHours(p.minutes)}<span className="unit">ساعت</span></b></div>)}</div>}
         </div>
 

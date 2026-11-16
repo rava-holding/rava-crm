@@ -92,6 +92,13 @@
       "when": 1793620524379,
       "tag": "0012_received_items_project",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1794413893550,
+      "tag": "0013_soft_delete_audit",
+      "breakpoints": true
     }
   ]
 }

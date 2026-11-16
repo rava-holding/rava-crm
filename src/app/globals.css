@@ -626,10 +626,57 @@ a { text-decoration: none; color: inherit; }
 
 /* company reports page */
 .rp-page { display: grid; gap: 18px; }
-.rp-controls { display: grid; gap: 12px; max-width: 460px; }
-.rp-charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.rp-controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px 18px; }
+.rp-controls .field { width: 240px; max-width: 100%; }
+.rp-controls .weekly-week { min-width: 260px; height: 44px; }
+.rp-controls .weekly-week strong { font-size: 15px; }
+.rp-charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 18px; }
 .rp-charts .rp-wide { grid-column: 1 / -1; }
-@media (max-width: 720px) { .rp-charts { grid-template-columns: minmax(0, 1fr); } }
+.rp-stat { padding-top: 18px; }
+.rp-stat-icon { position: absolute; top: 16px; left: 16px; width: 36px; height: 36px; border-radius: 10px; display: grid; place-items: center; background: var(--brand-soft); color: var(--primary); }
+.rp-stat .unit { font-size: 13px; font-weight: 600; color: var(--muted); margin-inline-start: 6px; }
+.rp-cap { margin-top: 8px; }
+.rp-cap .progress-track div.over { background: var(--warning); }
+.rp-stats .stat-label { margin-bottom: 10px; }
+.cp-table tfoot td { font-weight: 800; border-top: 2px solid var(--border); border-bottom: 0; background: var(--surface-2); }
+.cp-table tbody tr:hover td { background: var(--surface-2); }
+.cp-table-wrap { max-height: 560px; overflow: auto; }
+.cp-table th { position: sticky; top: 0; background: var(--surface); z-index: 1; }
+.rc-card { padding: 20px; display: grid; gap: 16px; align-content: start; min-width: 0; }
+.rc-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.rc-head h3 { margin: 0; font-size: 15px; font-weight: 800; color: var(--text); }
+.rc-head span { font-size: 12px; color: var(--muted); }
+.rc-timeline { position: relative; }
+.rc-legend { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12.5px; color: var(--text-2); margin-bottom: 8px; }
+.rc-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.rc-legend i { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+.rc-legend i.dot { border-radius: 50%; }
+.rc-svg { width: 100%; height: auto; display: block; font-family: var(--font-ui); overflow: visible; }
+.rc-grid { stroke: var(--chart-grid); stroke-width: 1; stroke-dasharray: 3 4; }
+.rc-axis { fill: var(--chart-axis); font-size: 14px; }
+.rc-value { fill: var(--text); font-size: 14px; font-weight: 700; }
+.rc-zero { fill: var(--chart-grid); }
+.rc-hl { fill: var(--surface-3); opacity: .6; rx: 6; }
+.rc-bar { transition: opacity .15s; }
+.rc-tip { position: absolute; top: 4px; transform: translateX(-50%); background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px; padding: 8px 12px; display: grid; gap: 2px; font-size: 12.5px; color: var(--text-2); box-shadow: 0 8px 24px rgba(0,0,0,.2); pointer-events: none; white-space: nowrap; z-index: 2; }
+.rc-tip strong { color: var(--text); font-size: 13px; }
+.rc-donut { display: flex; align-items: center; gap: 20px; flex-wrap: wrap; }
+.rc-donut-svg { width: 150px; height: 150px; flex: none; font-family: var(--font-ui); }
+.rc-track { stroke: var(--surface-3); }
+.rc-donut-num { fill: var(--text); font-size: 20px; font-weight: 800; }
+.rc-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; flex: 1; min-width: 180px; }
+.rc-list li { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.rc-list i { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.rc-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); }
+.rc-list b { font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+.rc-list em, .rc-hrow em { font-style: normal; color: var(--muted); font-size: 12px; font-weight: 500; }
+.rc-hbars { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.rc-hrow { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; margin-bottom: 6px; }
+.rc-hrow b { font-weight: 700; color: var(--text); white-space: nowrap; }
+.rc-htrack { height: 8px; border-radius: 8px; background: var(--surface-3); overflow: hidden; }
+.rc-htrack div { height: 100%; border-radius: 8px; }
+@media (prefers-reduced-motion: no-preference) { .rc-htrack div { transition: width .4s ease; } }
+@media (max-width: 720px) { .rp-charts { grid-template-columns: minmax(0, 1fr); } .rc-axis, .rc-value { font-size: 15px; } }
 .stat-note { font-size: 12px; color: var(--muted); margin-top: 6px; }
 
 /* ---------- accounting (حساب‌ها) ---------- */

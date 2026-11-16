@@ -21,6 +21,7 @@ export function reportSummaryText(r: Report) {
     lines.push(`در این بازه مجموعاً ${formatHours(r.totalMinutes)} ساعت کار انجام شد.`);
     if (r.byPerson.length > 1) lines.push(`سهم هر نفر: ${r.byPerson.map(p => `${p.name} ${formatHours(p.minutes)}`).join("، ")}`);
     if (r.byTag.length) lines.push(`به تفکیک برچسب: ${r.byTag.map(t => `${t.name} ${formatHours(t.minutes)}`).join("، ")}`);
+    for (const g of r.tagGroups) lines.push(`به تفکیک ${g.group}: ${[...g.rows.map(t => `${t.name} ${formatHours(t.minutes)}`), ...(g.missingMinutes ? [`بدون ${g.group} ${formatHours(g.missingMinutes)}`] : [])].join("، ")}`);
     for (const p of r.projects) {
       lines.push("", `${p.name} (${formatHours(p.minutes)} ساعت)`);
       for (const item of p.items) lines.push(`- ${item}`);
@@ -37,7 +38,7 @@ export function reportHtml(r: Report, note: string, summary: string, { pdf = tru
   const link = `${appUrl()}/client/${r.company.id}`;
   const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)}: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap && !r.company.approvalNotRequired ? ` — <b style="color:${C.danger}">از سقف گذشته و نیازمند تایید شماست</b>` : ""}</p>` : "";
   const hours = hasHours(r) ? `<p style="font-size:16px;margin:12px 0 6px">مجموع ساعت: <b>${formatHours(r.totalMinutes)}</b></p>
-${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${r.byTag.length ? `<p style="margin:6px 0">به تفکیک برچسب: ${r.byTag.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`).join(" · ")}</p>` : ""}${cap}
+${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${r.byTag.length ? `<p style="margin:6px 0">به تفکیک برچسب: ${r.byTag.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`).join(" · ")}</p>` : ""}${r.tagGroups.map(g => `<p style="margin:6px 0;${RTL}" dir="rtl">به تفکیک ${esc(g.group)}: ${[...g.rows.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`), ...(g.missingMinutes ? [`بدون ${esc(g.group)}: ${formatHours(g.missingMinutes)}`] : [])].join(" · ")}</p>`).join("")}${cap}
 ${r.byMonth.length > 1 ? `<p style="margin:6px 0;color:${C["text-muted"]}">${r.byMonth.map(m => `${esc(m.label)}: ${formatHours(m.minutes)}`).join(" · ")}</p>` : ""}
 ${pdf
   ? `<ul style="margin:10px 0 0;padding:0 20px 0 0;${RTL}">${r.projects.map(p => `<li style="margin:4px 0;${RTL}"><b>${esc(p.name)}</b>: ${formatHours(p.minutes)} ساعت</li>`).join("")}</ul>`

@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { activities, clientUsers, companies, contacts, files, followups, followupComments, invoices, payments, projects, receivedItems, timeEntries } from "@/db/schema";
-import { and, asc, desc, eq, ilike, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
@@ -32,31 +32,31 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 
 export async function getAll() {
   const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows] = await Promise.all([
-    db.select().from(companies).orderBy(asc(companies.name)),
-    db.select().from(projects).orderBy(asc(projects.id)),
-    db.select().from(contacts).orderBy(desc(contacts.createdAt), desc(contacts.id)),
-    db.select().from(activities).orderBy(desc(activities.createdAt), desc(activities.id)),
-    db.select().from(followups).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
-    db.select(fileMeta).from(files).orderBy(desc(files.createdAt), desc(files.id)),
-    db.select().from(followupComments).orderBy(desc(followupComments.createdAt), desc(followupComments.id)),
+    db.select().from(companies).where(isNull(companies.deletedAt)).orderBy(asc(companies.name)),
+    db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(asc(projects.id)),
+    db.select().from(contacts).where(isNull(contacts.deletedAt)).orderBy(desc(contacts.createdAt), desc(contacts.id)),
+    db.select().from(activities).where(isNull(activities.deletedAt)).orderBy(desc(activities.createdAt), desc(activities.id)),
+    db.select().from(followups).where(isNull(followups.deletedAt)).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
+    db.select(fileMeta).from(files).where(isNull(files.deletedAt)).orderBy(desc(files.createdAt), desc(files.id)),
+    db.select().from(followupComments).innerJoin(followups, eq(followupComments.followupId, followups.id)).where(isNull(followups.deletedAt)).then(r => r.map(x => x.followup_comments)).then(r => r.sort((a, b) => +b.createdAt - +a.createdAt || b.id - a.id)),
   ]);
   return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows };
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {
-  const conditions = [];
+  const conditions: SQL[] = [isNull(projects.deletedAt)];
   if (filter.status) conditions.push(eq(projects.status, filter.status));
-  if (filter.search) conditions.push(or(ilike(projects.name, `%${filter.search}%`), ilike(projects.client, `%${filter.search}%`), ilike(projects.description, `%${filter.search}%`)));
-  return db.select().from(projects).where(conditions.length ? and(...conditions) : undefined).orderBy(asc(projects.id));
+  if (filter.search) conditions.push(or(ilike(projects.name, `%${filter.search}%`), ilike(projects.client, `%${filter.search}%`), ilike(projects.description, `%${filter.search}%`))!);
+  return db.select().from(projects).where(and(...conditions)).orderBy(asc(projects.id));
 }
 
 export async function getProject(id: number) {
-  const project = await one(db.select().from(projects).where(eq(projects.id, id)), "پروژه پیدا نشد.");
+  const project = await one(db.select().from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
   const [projectContacts, projectActivities, projectFollowups, projectFiles] = await Promise.all([
-    db.select().from(contacts).where(eq(contacts.projectId, id)).orderBy(asc(contacts.id)),
-    db.select().from(activities).where(eq(activities.projectId, id)).orderBy(desc(activities.createdAt)),
-    db.select().from(followups).where(eq(followups.projectId, id)).orderBy(asc(followups.isDone), asc(followups.dueDate)),
-    db.select(fileMeta).from(files).where(eq(files.projectId, id)).orderBy(desc(files.createdAt)),
+    db.select().from(contacts).where(and(eq(contacts.projectId, id), isNull(contacts.deletedAt))).orderBy(asc(contacts.id)),
+    db.select().from(activities).where(and(eq(activities.projectId, id), isNull(activities.deletedAt))).orderBy(desc(activities.createdAt)),
+    db.select().from(followups).where(and(eq(followups.projectId, id), isNull(followups.deletedAt))).orderBy(asc(followups.isDone), asc(followups.dueDate)),
+    db.select(fileMeta).from(files).where(and(eq(files.projectId, id), isNull(files.deletedAt))).orderBy(desc(files.createdAt)),
   ]);
   return { ...project, contacts: projectContacts, activities: projectActivities, followups: projectFollowups, files: projectFiles };
 }
@@ -64,7 +64,7 @@ export async function getProject(id: number) {
 export async function searchContacts(search = "") {
   const q = `%${search}%`;
   return db.select().from(contacts)
-    .where(search ? or(ilike(contacts.name, q), ilike(contacts.company, q), ilike(contacts.role, q), ilike(contacts.phone, q), ilike(contacts.email, q)) : undefined)
+    .where(and(isNull(contacts.deletedAt), search ? or(ilike(contacts.name, q), ilike(contacts.company, q), ilike(contacts.role, q), ilike(contacts.phone, q), ilike(contacts.email, q)) : undefined))
     .orderBy(asc(contacts.name));
 }
 
@@ -72,7 +72,7 @@ export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" |
 export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string) {
   const rows = await db.select({ followup: followups, projectName: projects.name, client: projects.client })
     .from(followups).innerJoin(projects, eq(followups.projectId, projects.id))
-    .where(projectId ? eq(followups.projectId, projectId) : undefined)
+    .where(and(isNull(followups.deletedAt), isNull(projects.deletedAt), projectId ? eq(followups.projectId, projectId) : undefined))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   const today = todayISO();
   return rows.map(r => ({ ...r.followup, projectName: r.projectName, client: r.client })).filter(f => {
@@ -88,7 +88,7 @@ export async function listFollowups(scope: FollowupScope = "open", projectId?: n
 }
 
 export async function overview() {
-  const [all, open] = await Promise.all([db.select().from(projects), listFollowups("open")]);
+  const [all, open] = await Promise.all([db.select().from(projects).where(isNull(projects.deletedAt)), listFollowups("open")]);
   const today = todayISO();
   return {
     today,
@@ -103,12 +103,12 @@ export async function overview() {
 }
 
 export async function listFiles(filter: { projectId?: number; search?: string } = {}) {
-  const conditions = [];
+  const conditions: SQL[] = [isNull(files.deletedAt), isNull(projects.deletedAt)];
   if (filter.projectId) conditions.push(eq(files.projectId, filter.projectId));
-  if (filter.search) conditions.push(or(ilike(files.name, `%${filter.search}%`), ilike(files.category, `%${filter.search}%`), ilike(projects.name, `%${filter.search}%`), ilike(projects.client, `%${filter.search}%`)));
+  if (filter.search) conditions.push(or(ilike(files.name, `%${filter.search}%`), ilike(files.category, `%${filter.search}%`), ilike(projects.name, `%${filter.search}%`), ilike(projects.client, `%${filter.search}%`))!);
   return db.select({ ...fileMeta, projectName: projects.name, client: projects.client })
     .from(files).innerJoin(projects, eq(files.projectId, projects.id))
-    .where(conditions.length ? and(...conditions) : undefined)
+    .where(and(...conditions))
     .orderBy(desc(files.createdAt), desc(files.id));
 }
 
@@ -116,29 +116,29 @@ export async function listCompanies(search = "") {
   const q = `%${search}%`;
   return db.select({
     company: companies,
-    projectCount: sql<number>`(select count(*)::int from projects p where p.company_id = "companies"."id")`,
-    contactCount: sql<number>`(select count(*)::int from contacts c where c.company_id = "companies"."id")`,
-    openFollowups: sql<number>`(select count(*)::int from followups f join projects p on p.id = f.project_id where p.company_id = "companies"."id" and not f.is_done)`,
+    projectCount: sql<number>`(select count(*)::int from projects p where p.company_id = "companies"."id" and p.deleted_at is null)`,
+    contactCount: sql<number>`(select count(*)::int from contacts c where c.company_id = "companies"."id" and c.deleted_at is null)`,
+    openFollowups: sql<number>`(select count(*)::int from followups f join projects p on p.id = f.project_id where p.company_id = "companies"."id" and p.deleted_at is null and f.deleted_at is null and not f.is_done)`,
   }).from(companies)
-    .where(search ? or(ilike(companies.name, q), ilike(companies.industry, q), ilike(companies.notes, q)) : undefined)
+    .where(and(isNull(companies.deletedAt), search ? or(ilike(companies.name, q), ilike(companies.industry, q), ilike(companies.notes, q)) : undefined))
     .orderBy(asc(companies.name))
     .then(rows => rows.map(r => ({ ...r.company, projectCount: r.projectCount, contactCount: r.contactCount, openFollowups: r.openFollowups })));
 }
 
 export async function getCompany(id: number) {
-  const company = await one(db.select().from(companies).where(eq(companies.id, id)), "شرکت پیدا نشد.");
-  const companyProjects = await db.select().from(projects).where(eq(projects.companyId, id)).orderBy(asc(projects.id));
+  const company = await one(db.select().from(companies).where(and(eq(companies.id, id), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
+  const companyProjects = await db.select().from(projects).where(and(eq(projects.companyId, id), isNull(projects.deletedAt))).orderBy(asc(projects.id));
   const ids = companyProjects.map(p => p.id);
   const [companyContacts, openFollowups, recentActivities] = await Promise.all([
-    db.select().from(contacts).where(eq(contacts.companyId, id)).orderBy(asc(contacts.name)),
-    ids.length ? db.select().from(followups).where(and(inArray(followups.projectId, ids), eq(followups.isDone, false))).orderBy(asc(followups.dueDate)) : [],
-    ids.length ? db.select().from(activities).where(inArray(activities.projectId, ids)).orderBy(desc(activities.createdAt)).limit(10) : [],
+    db.select().from(contacts).where(and(eq(contacts.companyId, id), isNull(contacts.deletedAt))).orderBy(asc(contacts.name)),
+    ids.length ? db.select().from(followups).where(and(inArray(followups.projectId, ids), eq(followups.isDone, false), isNull(followups.deletedAt))).orderBy(asc(followups.dueDate)) : [],
+    ids.length ? db.select().from(activities).where(and(inArray(activities.projectId, ids), isNull(activities.deletedAt))).orderBy(desc(activities.createdAt)).limit(10) : [],
   ]);
   return { ...company, projects: companyProjects, contacts: companyContacts, openFollowups, recentActivities };
 }
 
 export async function getFile(id: number) {
-  return one(db.select().from(files).where(eq(files.id, id)), "فایل پیدا نشد.");
+  return one(db.select().from(files).where(and(eq(files.id, id), isNull(files.deletedAt))), "فایل پیدا نشد.");
 }
 
 /* ---------- writes ---------- */
@@ -168,7 +168,7 @@ export async function createCompany(input: Input) {
 export async function updateCompany(id: number, input: Input) {
   const v = companyValues(input, true);
   try {
-    const row = await one(db.update(companies).set(v).where(eq(companies.id, id)).returning(), "شرکت پیدا نشد.");
+    const row = await one(db.update(companies).set(v).where(and(eq(companies.id, id), isNull(companies.deletedAt))).returning(), "شرکت پیدا نشد.");
     // Keep the denormalized names in sync.
     if (v.name) await Promise.all([
       db.update(projects).set({ client: v.name }).where(eq(projects.companyId, id)),
@@ -186,17 +186,17 @@ export async function updateCompany(id: number, input: Input) {
 async function resolveCompany(input: Input, legacyKey: "client" | "company"): Promise<{ id: number; name: string } | null | undefined> {
   if (input.companyId === null) return null;
   if (has(input, "companyId") && number(input.companyId)) {
-    const c = await one(db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.id, number(input.companyId))), "شرکت پیدا نشد.");
+    const c = await one(db.select({ id: companies.id, name: companies.name }).from(companies).where(and(eq(companies.id, number(input.companyId)), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
     return c;
   }
   const nameKey = has(input, "companyName") ? "companyName" : has(input, legacyKey) ? legacyKey : has(input, "companyId") ? "companyId" : null;
   if (!nameKey) return undefined;
   const name = nameKey === "companyId" ? "" : text(input[nameKey]);
   if (!name || name === "بدون کارفرما") return null;
-  const [existing] = await db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.name, name));
+  const [existing] = await db.select({ id: companies.id, name: companies.name }).from(companies).where(and(eq(companies.name, name), isNull(companies.deletedAt)));
   if (existing) return existing;
   const [created] = await db.insert(companies).values({ name }).onConflictDoNothing().returning({ id: companies.id, name: companies.name });
-  return created ?? (await one(db.select({ id: companies.id, name: companies.name }).from(companies).where(eq(companies.name, name)), "ساخت شرکت ممکن نشد."));
+  return created ?? (await one(db.select({ id: companies.id, name: companies.name }).from(companies).where(and(eq(companies.name, name), isNull(companies.deletedAt))), "ساخت شرکت ممکن نشد."));
 }
 
 async function projectValues(input: Input, partial: boolean) {
@@ -217,14 +217,14 @@ export async function createProject(input: Input) {
 }
 export async function updateProject(id: number, input: Input) {
   const values = await projectValues(input, true);
-  if (!Object.keys(values).length) return one(db.select().from(projects).where(eq(projects.id, id)), "پروژه پیدا نشد.");
-  return one(db.update(projects).set(values).where(eq(projects.id, id)).returning(), "پروژه پیدا نشد.");
+  if (!Object.keys(values).length) return one(db.select().from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
+  return one(db.update(projects).set(values).where(and(eq(projects.id, id), isNull(projects.deletedAt))).returning(), "پروژه پیدا نشد.");
 }
 
 async function projectRef(value: unknown, required: boolean) {
   const id = number(value);
   if (!id) { if (required) throw new CrmError("انتخاب پروژه الزامی است."); return null; }
-  await one(db.select({ id: projects.id }).from(projects).where(eq(projects.id, id)), "پروژه پیدا نشد.");
+  await one(db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, id), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
   return id;
 }
 
@@ -243,8 +243,8 @@ export async function createContact(input: Input) {
 }
 export async function updateContact(id: number, input: Input) {
   const values = await contactValues(input, true);
-  if (!Object.keys(values).length) return one(db.select().from(contacts).where(eq(contacts.id, id)), "مخاطب پیدا نشد.");
-  return one(db.update(contacts).set(values).where(eq(contacts.id, id)).returning(), "مخاطب پیدا نشد.");
+  if (!Object.keys(values).length) return one(db.select().from(contacts).where(and(eq(contacts.id, id), isNull(contacts.deletedAt))), "مخاطب پیدا نشد.");
+  return one(db.update(contacts).set(values).where(and(eq(contacts.id, id), isNull(contacts.deletedAt))).returning(), "مخاطب پیدا نشد.");
 }
 
 export async function addActivity(input: Input) {
@@ -270,7 +270,7 @@ export async function createFollowup(input: Input) {
   return one(db.insert(followups).values(await followupValues(input, false) as typeof followups.$inferInsert).returning(), "ساخت پیگیری ممکن نشد.");
 }
 export async function updateFollowup(id: number, input: Input) {
-  return one(db.update(followups).set(await followupValues(input, true)).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
+  return one(db.update(followups).set(await followupValues(input, true)).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
 }
 export async function listFollowupComments(followupId: number) {
   return db.select().from(followupComments).where(eq(followupComments.followupId, followupId)).orderBy(desc(followupComments.createdAt), desc(followupComments.id));
@@ -278,12 +278,12 @@ export async function listFollowupComments(followupId: number) {
 export async function addFollowupComment(followupId: number, input: Input) {
   const body = text(input.body);
   if (!body) throw new CrmError("متن یادداشت خالی است.");
-  const [exists] = await db.select({ id: followups.id }).from(followups).where(eq(followups.id, followupId));
+  const [exists] = await db.select({ id: followups.id }).from(followups).where(and(eq(followups.id, followupId), isNull(followups.deletedAt)));
   if (!exists) throw new CrmError("پیگیری پیدا نشد.");
   return one(db.insert(followupComments).values({ followupId, body }).returning(), "ثبت یادداشت ممکن نشد.");
 }
 export async function setFollowupDone(id: number, isDone: boolean) {
-  return one(db.update(followups).set({ isDone, completedAt: isDone ? new Date() : null }).where(eq(followups.id, id)).returning(), "پیگیری پیدا نشد.");
+  return one(db.update(followups).set({ isDone, completedAt: isDone ? new Date() : null }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
 }
 
 export const MAX_FILE_DATA_URL = 7_000_000; // ~5MB file as base64
@@ -298,6 +298,9 @@ export async function createFile(input: Input) {
 const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, followupComment: followupComments, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems };
 export type Kind = keyof typeof tables;
 export async function remove(kind: Kind, id: number) {
+  // Entities with a deletedAt column are soft-deleted through src/lib/deletion.ts (same rules as the MCP tools).
+  const { SOFT_KINDS, deleteNow } = await import("@/lib/deletion");
+  if ((SOFT_KINDS as readonly string[]).includes(kind)) { await deleteNow(kind as typeof SOFT_KINDS[number], id, "owner-web"); return; }
   const table = tables[kind];
   await db.delete(table).where(eq(table.id, id));
 }

@@ -6,7 +6,7 @@ const rial = (name: string) => bigint(name, { mode: "number" });
 
 export const companies = pgTable("companies", {
   id: serial("id").primaryKey(),
-  name: text("name").notNull().unique(),
+  name: text("name").notNull(),
   industry: text("industry").notNull().default(""),
   phone: text("phone").notNull().default(""),
   email: text("email").notNull().default(""),
@@ -23,7 +23,8 @@ export const companies = pgTable("companies", {
   postalCode: text("postal_code").notNull().default(""),
   invoicePrefix: text("invoice_prefix").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+  deletedAt: timestamp("deleted_at"),
+}, t => [uniqueIndex("companies_name_active").on(t.name).where(sql`deleted_at is null`)]);
 
 export const projects = pgTable("projects", {
   id: serial("id").primaryKey(),
@@ -38,6 +39,7 @@ export const projects = pgTable("projects", {
   color: text("color").notNull().default("#0B7A6B"),
   contractAmount: rial("contract_amount"),
   contractTitle: text("contract_title").notNull().default(""),
+  deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -50,6 +52,7 @@ export const contacts = pgTable("contacts", {
   company: text("company").notNull().default(""),
   phone: text("phone").notNull().default(""),
   email: text("email").notNull().default(""),
+  deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -59,6 +62,7 @@ export const activities = pgTable("activities", {
   kind: text("kind").notNull().default("یادداشت"),
   title: text("title").notNull(),
   content: text("content").notNull().default(""),
+  deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
 
@@ -74,6 +78,7 @@ export const followups = pgTable("followups", {
   assignee: text("assignee").notNull().default(""),
   sharedWithClient: boolean("shared_with_client").notNull().default(false),
   doneByClientUserId: integer("done_by_client_user_id"),
+  deletedAt: timestamp("deleted_at"),
   completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -92,6 +97,7 @@ export const files = pgTable("files", {
   name: text("name").notNull(),
   mime: text("mime").notNull().default("application/octet-stream"),
   dataUrl: text("data_url").notNull(),
+  deletedAt: timestamp("deleted_at"),
   category: text("category").notNull().default("فایل"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -107,6 +113,7 @@ export const timeEntries = pgTable("time_entries", {
   tags: text("tags").array().notNull().default(sql`'{}'::text[]`),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  deletedAt: timestamp("deleted_at"),
 });
 
 export const clientUsers = pgTable("client_users", {
@@ -226,6 +233,7 @@ export const invoices = pgTable("invoices", {
   companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
   projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
   milestoneId: integer("milestone_id").references(() => paymentMilestones.id, { onDelete: "set null" }),
+  deletedAt: timestamp("deleted_at"),
   issueDate: text("issue_date").notNull(),
   validDays: integer("valid_days").notNull().default(15),
   title: text("title").notNull().default(""),
@@ -270,6 +278,7 @@ export const receivedItems = pgTable("received_items", {
   quantity: integer("quantity").notNull().default(1),
   unitPrice: rial("unit_price").notNull(),
   url: text("url").notNull().default(""),
+  deletedAt: timestamp("deleted_at"),
   note: text("note").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
 });
@@ -283,6 +292,26 @@ export const payments = pgTable("payments", {
   amount: rial("amount").notNull(),
   method: text("method").notNull().default("واریز"),
   reference: text("reference").notNull().default(""),
+  deletedAt: timestamp("deleted_at"),
   note: text("note").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
+/* ---------- deletion safety ---------- */
+
+// Who deleted what and when (MCP delete tools). `snapshot` holds the record as it was before deletion.
+export const auditLog = pgTable("audit_log", {
+  id: serial("id").primaryKey(),
+  at: timestamp("at").notNull().defaultNow(),
+  actor: text("actor").notNull(),
+  action: text("action").notNull(),
+  entity: text("entity").notNull(),
+  entityId: integer("entity_id").notNull(),
+  snapshot: jsonb("snapshot").$type<Record<string, unknown>>(),
+});
+
+// Single-use nonces of confirm_token (the MCP handler is stateless, so use is recorded here).
+export const mcpConfirmUsed = pgTable("mcp_confirm_used", {
+  nonce: text("nonce").primaryKey(),
+  expiresAt: timestamp("expires_at").notNull(),
 });
