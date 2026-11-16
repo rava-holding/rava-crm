@@ -26,7 +26,7 @@ export function reportPdfHtml(r: WeeklyReport) {
   const hours = r.totalMinutes > 0;
   const tb = timeBins(r.entries, r.period.start, r.period.end);
   const unitTitle = { day: "ساعت در هر روز", week: "ساعت در هر هفته", month: "ساعت در هر ماه" }[tb.unit];
-  const charts = hours ? `<h2>نمودارها</h2><div class="chart">${timelineChart(tb.bins, unitTitle, tb.bins.length > 14 || tb.unit !== "day")}</div>
+  const charts = hours ? `<h2>نمودارها</h2><div class="chart">${timelineChart(tb.bins, unitTitle)}</div>
 <div class="grid">${r.byPerson.length ? `<div class="chart">${donutChart(r.byPerson, "سهم هر نفر")}</div>` : ""}<div class="chart">${hbarChart(r.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه")}</div></div>` : "";
   const months = r.byMonth.length > 1 && !r.company.approvalNotRequired ? `<h2>به تفکیک ماه</h2><table><thead><tr><th>ماه</th><th>ساعت</th><th>وضعیت تایید</th></tr></thead><tbody>${r.approvals.map(m => `<tr><td>${esc(m.label)}</td><td class="n">${formatHours(m.minutes)}</td><td>${m.approval ? (m.approval.changedSince ? "پس از تایید تغییر کرده" : `تایید شده توسط ${esc(m.approval.by)}`) : "تایید نشده"}</td></tr>`).join("")}</tbody></table>` : "";
   const overlapNote = '<p class="muted" style="margin:4px 0 0">ورودی دارای چند مقدار، زیر هر مقدار شمرده می‌شود.</p>';

@@ -27,7 +27,7 @@ export async function GET(request: NextRequest) {
     const tb = timeBins(report.entries, report.period.start, report.period.end);
     const unitTitle = { day: "ساعت در هر روز", week: "ساعت در هر هفته", month: "ساعت در هر ماه" }[tb.unit];
     const charts = report.totalMinutes > 0 ? {
-      timeline: timelineChart(tb.bins, unitTitle, tb.bins.length > 14 || tb.unit !== "day"),
+      timeline: timelineChart(tb.bins, unitTitle),
       people: report.byPerson.length ? donutChart(report.byPerson, "سهم هر نفر") : "",
       projects: report.projects.length ? hbarChart(report.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه") : "",
       tags: report.byTag.length ? hbarChart(report.byTag, "به تفکیک برچسب") : "",

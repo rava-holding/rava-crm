@@ -39,7 +39,7 @@ const text = (x: number, y: number, s: string, o: { size?: number; fill?: string
 };
 
 /** Vertical bars over time, newest on the left, plus a cumulative line when there are enough buckets. */
-export function timelineChart(bins: Bin[], title: string, cumulative = true) {
+export function timelineChart(bins: Bin[], title: string) {
   const W = 680, H = 220, left = 18, right = 14, top = 36, bottom = 40;
   const plotW = W - left - right, plotH = H - top - bottom;
   const max = Math.max(...bins.map(b => b.minutes), 30);
@@ -53,14 +53,8 @@ export function timelineChart(bins: Bin[], title: string, cumulative = true) {
     const x = xAt(i), h = (b.minutes / niceMax) * plotH;
     return `${b.minutes ? `<rect x="${x - bw / 2}" y="${yAt(b.minutes)}" width="${bw}" height="${h}" rx="3" fill="${PALETTE[0]}"/>${text(x, yAt(b.minutes) - 4, formatHours(b.minutes), { size: 9, fill: INK, weight: 700 })}` : `<line x1="${x - bw / 4}" x2="${x + bw / 4}" y1="${yAt(0) - 1}" y2="${yAt(0) - 1}" stroke="${GRID}" stroke-width="2"/>`}${i % labelEvery === 0 ? text(x, H - bottom + 14, b.label, { size: 9 }) : ""}`;
   }).join("");
-  let line = "";
-  if (cumulative && bins.length >= 3) {
-    let acc = 0; const total = bins.reduce((a, b) => a + b.minutes, 0);
-    const pts = bins.map((b, i) => { acc += b.minutes; return [xAt(i), top + plotH - (acc / (total || 1)) * plotH] as const; });
-    line = `<polyline points="${pts.map(p => p.join(",")).join(" ")}" fill="none" stroke="${C["chart-2"]}" stroke-width="2" stroke-linejoin="round"/>${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.6" fill="${C["chart-2"]}"/>`).join("")}`;
-  }
-  const legend = `<g>${text(W - right, 12, title, { anchor: "end", size: 11, fill: INK, weight: 700 })}${cumulative && bins.length >= 3 ? `<circle cx="${left + 6}" cy="9" r="4" fill="${C["chart-2"]}"/>${text(left + 14, 12, "روند تجمعی (درصد از مجموع)", { anchor: "start", size: 9 })}` : ""}</g>`;
-  return `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="V, Tahoma, sans-serif">${legend}${grid}${bars}${line}</svg>`;
+  const legend = `<g>${text(W - right, 12, title, { anchor: "end", size: 11, fill: INK, weight: 700 })}</g>`;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="V, Tahoma, sans-serif">${legend}${grid}${bars}</svg>`;
 }
 
 /** Donut with the share of each name, plus a legend of hours and percent. */
