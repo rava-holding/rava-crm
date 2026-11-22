@@ -322,7 +322,13 @@ export async function clientToggleTask(email: string, taskId: number, isDone: bo
   if (!row || !row.companyId) throw new CrmError("کار پیدا نشد.");
   const user = await clientUser(email, row.companyId);
   if (row.task.ownerSide !== "client" || !row.task.sharedWithClient) throw new CrmError("این کار برعهده‌ی شما نیست.");
-  await db.update(followups).set({ isDone, doneByClientUserId: isDone ? user.id : null, completedAt: isDone ? new Date() : null }).where(eq(followups.id, taskId));
+  await db.update(followups).set({
+    isDone,
+    status: isDone ? "انجام‌شده" : "باز",
+    doneByClientUserId: isDone ? user.id : null,
+    completedAt: isDone ? new Date() : null,
+    ...(isDone ? { snoozedUntil: null } : {}),
+  }).where(eq(followups.id, taskId));
   return { id: taskId, title: row.task.title, isDone, by: user.name || user.email, companyId: row.companyId };
 }
 

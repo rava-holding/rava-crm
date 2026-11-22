@@ -65,6 +65,7 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
     case "followup": {
       const [f] = await db.select().from(followups).where(and(eq(followups.id, id), isNull(followups.deletedAt)));
       if (!f) throw notFound;
+      blockers(`تسک «${f.title}»`, [["زیرتسک", await count(followups, and(eq(followups.parentId, id), isNull(followups.deletedAt)))]]);
       return { kind, id, snapshot: f, summary: { id, type: LABEL[kind], title: f.title, isDone: f.isDone, dueDate: f.dueDate, dueDateJalali: jalali(f.dueDate), sharedWithClient: f.sharedWithClient, ...(await projectInfo(f.projectId)) } };
     }
     case "contact": {

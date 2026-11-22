@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { bigint, boolean, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, bigint, boolean, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
 const rial = (name: string) => bigint(name, { mode: "number" });
@@ -68,9 +68,17 @@ export const activities = pgTable("activities", {
 
 export const followups = pgTable("followups", {
   id: serial("id").primaryKey(),
-  projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
+  // A task may stand alone (no project/company), belong to a company, or to a project (which implies the company).
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "cascade" }),
+  companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
+  // Sub-task of another task (any depth).
+  parentId: integer("parent_id").references((): AnyPgColumn => followups.id, { onDelete: "cascade" }),
   title: text("title").notNull(),
   dueDate: text("due_date").notNull().default(""),
+  // باز / در جریان / انجام‌شده; isDone is kept in sync with it.
+  status: text("status").notNull().default("باز"),
+  // Hidden from the task sheet until this moment.
+  snoozedUntil: timestamp("snoozed_until"),
   isDone: boolean("is_done").notNull().default(false),
   priority: text("priority").notNull().default("معمولی"),
   // "team" = our task, "client" = waiting on the client. Clients only ever see rows with sharedWithClient = true.

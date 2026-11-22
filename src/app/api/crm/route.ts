@@ -44,6 +44,7 @@ export async function POST(request: NextRequest) {
     else if (action === "activity.create") await crm.addActivity(payload);
     else if (action === "followup.create") await crm.createFollowup(payload);
     else if (action === "followup.update") await crm.updateFollowup(id, payload);
+    else if (action === "followup.snooze") await crm.snoozeFollowup(id, payload);
     else if (action === "followup.toggle") await crm.setFollowupDone(id, Boolean(payload.isDone));
     else if (action === "followupComment.create") await crm.addFollowupComment(Number(payload.followupId) || 0, payload);
     else if (action === "file.create") await crm.createFile(payload);

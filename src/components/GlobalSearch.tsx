@@ -9,7 +9,7 @@ type Item = { key: string; group: string; title: string; sub: string; target: Se
 type Source = {
   companies: { id: number; name: string; industry: string }[];
   projects: { id: number; name: string; client: string }[];
-  followups: { id: number; projectId: number; title: string }[];
+  followups: { id: number; projectId: number | null; title: string }[];
   contacts: { id: number; projectId: number | null; companyId: number | null; name: string; role: string; company: string }[];
 };
 
@@ -27,11 +27,11 @@ export function GlobalSearch({ data, onPick }: { data: Source; onPick: (t: Searc
     const n = norm(q);
     if (!n) return [];
     const has = (...parts: string[]) => norm(parts.join(" ")).includes(n);
-    const projectName = (id: number) => data.projects.find(p => p.id === id)?.name ?? "";
+    const projectName = (id: number | null) => data.projects.find(p => p.id === id)?.name ?? "";
     const out: Item[] = [];
     data.companies.filter(c => has(c.name, c.industry)).slice(0, 4).forEach(c => out.push({ key: `c${c.id}`, group: "شرکت‌ها", title: c.name, sub: c.industry, target: { section: "companies", id: c.id }, icon: Building2 }));
     data.projects.filter(p => has(p.name, p.client)).slice(0, 5).forEach(p => out.push({ key: `p${p.id}`, group: "پروژه‌ها", title: p.name, sub: p.client, target: { section: "projects", id: p.id }, icon: FolderKanban }));
-    data.followups.filter(t => has(t.title)).slice(0, 5).forEach(t => out.push({ key: `t${t.id}`, group: "پیگیری‌ها", title: t.title, sub: projectName(t.projectId), target: { section: "projects", id: t.projectId }, icon: ClipboardList }));
+    data.followups.filter(t => has(t.title)).slice(0, 5).forEach(t => out.push({ key: `t${t.id}`, group: "تسک‌ها", title: t.title, sub: projectName(t.projectId), target: { section: "followups", id: t.id }, icon: ClipboardList }));
     data.contacts.filter(c => has(c.name, c.company, c.role)).slice(0, 4).forEach(c => out.push({ key: `k${c.id}`, group: "مخاطبین", title: c.name, sub: [c.role, c.company].filter(Boolean).join(" • "), target: c.companyId ? { section: "companies", id: c.companyId } : c.projectId ? { section: "projects", id: c.projectId } : { section: "contacts", id: null }, icon: UsersRound }));
     return out;
   }, [q, data]);

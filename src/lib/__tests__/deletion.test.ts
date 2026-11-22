@@ -41,6 +41,29 @@ beforeEach(async () => {
 const addEntry = async (workDate: string, minutes = 120) =>
   (await db.insert(timeEntries).values({ projectId, person: "امید", workDate, minutes, description: "کار آزمایشی" }).returning())[0];
 
+describe("task sheet over MCP", () => {
+  it("creates independent and nested tasks, rejects cycles, and hides snoozed tasks", async () => {
+    const root = (await rpc("create_followup", { title: "تسک مستقل" })).json;
+    expect(root).toMatchObject({ projectId: null, companyId: null, status: "باز" });
+    const child = (await rpc("create_followup", { title: "زیرتسک مشتری", parentId: root.id, companyId })).json;
+    const leaf = (await rpc("create_followup", { title: "زیرتسک پروژه", parentId: child.id, projectId })).json;
+    expect(child).toMatchObject({ parentId: root.id, companyId });
+    expect(leaf).toMatchObject({ parentId: child.id, projectId });
+    expect((await rpc("update_followup", { followupId: root.id, parentId: leaf.id })).isError).toBe(true);
+    expect((await rpc("delete_followup", { id: root.id })).isError).toBe(true);
+
+    const list = async (includeSnoozed: boolean) =>
+      (await rpc("list_followups", { parentId: child.id, includeSnoozed })).json;
+    expect((await rpc("snooze_followup", { followupId: leaf.id, hours: 1 })).json.snoozedUntil).toBeTruthy();
+    expect(await list(false)).toEqual([]);
+    expect(await list(true)).toMatchObject([{ id: leaf.id, status: "باز" }]);
+    expect((await rpc("snooze_followup", { followupId: leaf.id, snoozedUntil: "" })).json.snoozedUntil).toBeNull();
+    expect(await list(false)).toMatchObject([{ id: leaf.id }]);
+    expect((await rpc("update_followup", { followupId: leaf.id, status: "انجام‌شده" })).json)
+      .toMatchObject({ isDone: true, status: "انجام‌شده" });
+  });
+});
+
 describe("delete_time_entry", () => {
   it("first call only returns a summary + token and deletes nothing", async () => {
     const e = await addEntry("2026-10-31");

@@ -1,9 +1,10 @@
 "use client";
 
+import { TaskConversation } from "@/components/TaskConversation";
 import { Loader } from "@/components/Loader";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
-import { Activity, ArrowLeft, Building2, Globe, MapPin, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, Clock3, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, Pencil, Phone, PlugZap, Plus, Receipt, Search, Sparkles, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
+import { Activity, ArrowLeft, Building2, Globe, MapPin, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, Clock3, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, PanelRightClose, PanelRightOpen, Pencil, Phone, PlugZap, Plus, Receipt, Search, Sparkles, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -18,35 +19,36 @@ import { TagInput } from "@/components/TagInput";
 import { AccountingSection, CompanyAccountPanel, ContractPanel, ReceivedPanel, useAccounting } from "@/components/AccountingSection";
 import type { AccountingData } from "@/components/accounting-types";
 import type { ClientUser, ReportApproval, ReportComment, ReportEmail, TimeEntry } from "@/components/portal-types";
+import TaskSheet, { isSnoozed, type SheetTask } from "@/components/TaskSheet";
 import { BRAND } from "@/lib/brand";
-import { PROJECT_COLORS } from "@/lib/constants";
+import { PRIORITIES, PROJECT_COLORS, TASK_STATUSES } from "@/lib/constants";
 import { digits, formatDate, formatToday, relativeLabel, todayISO } from "@/lib/dates";
 
 type Company = { id: number; name: string; industry: string; phone: string; email: string; website: string; address: string; notes: string; monthlyCapHours: number | null; approvalNotRequired: boolean; legalName: string; nationalId: string; economicCode: string; registrationNo: string; postalCode: string; invoicePrefix: string; createdAt: string };
 type Project = { id: number; companyId: number | null; name: string; client: string; description: string; status: string; progress: number; dueDate: string; color: string; contractAmount: number | null; contractTitle: string; createdAt: string };
 type Contact = { id: number; projectId: number | null; companyId: number | null; name: string; role: string; company: string; phone: string; email: string; createdAt: string };
 type ActivityItem = { id: number; projectId: number; kind: string; title: string; content: string; createdAt: string };
-type Followup = { id: number; projectId: number; title: string; dueDate: string; isDone: boolean; priority: string; ownerSide: string; assignee: string; sharedWithClient: boolean; createdAt: string };
+type Followup = SheetTask;
 type StoredFile = { id: number; projectId: number; name: string; mime: string; category: string; createdAt: string };
 type FollowupComment = { id: number; followupId: number; body: string; createdAt: string };
 type Data = { followupComments: FollowupComment[]; companies: Company[]; projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
-type Section = "overview" | "projects" | "companies" | "followups" | "hours" | "accounting" | "contacts" | "mcp";
+type Section = "projects" | "companies" | "followups" | "hours" | "accounting" | "contacts" | "mcp";
 type Modal = "time" | "clientUser" | "company" | "project" | "contact" | "activity" | "followup" | "file" | null;
 const empty: Data = { followupComments: [], companies: [], projects: [], contacts: [], activities: [], followups: [], files: [], timeEntries: [], clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
 const colors = PROJECT_COLORS;
 const byDue = (a: Followup, b: Followup) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
 
 // The current page lives in the URL hash (#/projects/3) so refresh, back/forward and shared links keep the place.
-const SECTIONS: Section[] = ["overview", "projects", "companies", "followups", "hours", "accounting", "contacts", "mcp"];
+const SECTIONS: Section[] = ["projects", "companies", "followups", "hours", "accounting", "contacts", "mcp"];
 function parseHash(hash: string): { section: Section; id: number | null; sub: string } {
   const [, name, rawId, sub = ""] = hash.replace(/^#/, "").split("/");
-  const section = SECTIONS.find(x => x === name) ?? "overview";
+  const section = SECTIONS.find(x => x === name) ?? "followups";
   const id = Number(rawId);
   return { section, id: (section === "projects" || section === "companies") && id > 0 ? id : null, sub };
 }
 const subscribeHash = (cb: () => void) => { window.addEventListener("hashchange", cb); return () => window.removeEventListener("hashchange", cb); };
 const readHash = () => window.location.hash;
-const go = (section: Section, id?: number | null) => { window.location.hash = id ? `/${section}/${id}` : section === "overview" ? "" : `/${section}`; };
+const go = (section: Section, id?: number | null) => { window.location.hash = id ? `/${section}/${id}` : section === "followups" ? "" : `/${section}`; };
 
 const strOptions = (list: string[]) => list.map(v => ({ value: v, label: v }));
 const initials = (name: string) => name.trim().split(" ").slice(0, 2).map(s => s[0]).join("");
@@ -58,16 +60,36 @@ export default function HomePage() {
   const { section, id: routeId, sub: routeSub } = parseHash(hash);
   const selectedId = section === "projects" ? routeId : null;
   const companyId = section === "companies" ? routeId : null;
+  const showTaskDialog = useCallback((node: HTMLElement | null) => {
+    if (node instanceof HTMLDialogElement && !node.open) node.showModal();
+  }, []);
   const [modal, setModal] = useState<Modal>(null);
   const [editId, setEditId] = useState<number | null>(null);
   const [form, setForm] = useState<Record<string, string | number>>({});
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("همه");
-  const [taskFilter, setTaskFilter] = useState("باز");
   const [busy, setBusy] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now()); // so snoozed tasks reappear in the sidebar count
+  useEffect(() => { const timer = setInterval(() => setNowMs(Date.now()), 30_000); return () => clearInterval(timer); }, []);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const mobileCloseButton = useRef<HTMLButtonElement>(null);
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const closeMobileMenu = useCallback(() => {
+    setMobileMenu(false);
+    mobileMenuButton.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (!mobileMenu) return;
+    mobileCloseButton.current?.focus();
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeMobileMenu();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [mobileMenu, closeMobileMenu]);
   const [weeklyFor, setWeeklyFor] = useState<number | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -89,15 +111,14 @@ export default function HomePage() {
   const selectedCompany = section === "companies" && !selected ? data.companies.find(c => c.id === companyId) || null : null;
   const companyFor = (id: number | null) => (id ? data.companies.find(c => c.id === id) : undefined);
   const companyProjects = (id: number) => data.projects.filter(p => p.companyId === id);
-  const companyOpenTasks = (id: number) => { const ids = new Set(companyProjects(id).map(p => p.id)); return data.followups.filter(t => !t.isDone && ids.has(t.projectId)).sort(byDue); };
+  const companyOpenTasks = (id: number) => { const ids = new Set(companyProjects(id).map(p => p.id)); return data.followups.filter(t => !t.isDone && (t.projectId ? ids.has(t.projectId) : t.companyId === id)).sort(byDue); };
   const visibleCompanies = data.companies.filter(c => `${c.name} ${c.industry}`.includes(search));
   const activeProjects = data.projects.filter(p => p.status === "در حال انجام");
-  const openTasks = data.followups.filter(t => !t.isDone).sort(byDue);
+  const openTasks = data.followups.filter(t => !t.isDone && !isSnoozed(t, nowMs)).sort(byDue);
   const today = todayISO();
-  const projectFor = (id: number) => data.projects.find(p => p.id === id);
+  const projectFor = (id: number | null) => data.projects.find(p => p.id === id);
   const projectTasks = (id: number) => data.followups.filter(t => t.projectId === id).sort((a, b) => Number(a.isDone) - Number(b.isDone) || byDue(a, b));
   const visibleProjects = useMemo(() => data.projects.filter(p => (statusFilter === "همه" || p.status === statusFilter) && `${p.name} ${p.client}`.includes(search)), [data.projects, statusFilter, search]);
-  const visibleTasks = [...data.followups].sort((a, b) => Number(a.isDone) - Number(b.isDone) || byDue(a, b)).filter(t => (taskFilter === "همه" || (taskFilter === "باز" ? !t.isDone : t.isDone)) && `${t.title} ${projectFor(t.projectId)?.name || ""}`.includes(search));
   const visibleContacts = data.contacts.filter(c => `${c.name} ${c.company} ${c.role}`.includes(search));
 
   async function action(name: string, payload: Record<string, unknown>, success = "تغییرات ذخیره شد") {
@@ -112,16 +133,15 @@ export default function HomePage() {
     } catch (e) { setError(e instanceof Error ? e.message : "خطا در ذخیره‌سازی"); return false; }
     finally { setBusy(false); }
   }
-  async function addFollowupComment() {
-    const body = value("newComment").trim();
-    if (!editId || !body) return;
+  async function addFollowupComment(body: string) {
+    if (!editId || !body || busy) return false;
     setBusy(true);
     try {
       const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "followupComment.create", payload: { followupId: editId, body } }) });
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "ثبت یادداشت ممکن نشد");
-      await load(); change("newComment", ""); setError("");
-    } catch (e) { setError(e instanceof Error ? e.message : "ثبت یادداشت ممکن نشد"); }
+      await load(); setError(""); return true;
+    } catch (e) { setError(e instanceof Error ? e.message : "ثبت یادداشت ممکن نشد"); return false; }
     finally { setBusy(false); }
   }
   async function removeFollowupComment(id: number) {
@@ -149,7 +169,7 @@ export default function HomePage() {
   const editCompany = (c: Company) => openModal("company", { name: c.name, industry: c.industry, phone: c.phone, email: c.email, website: c.website, address: c.address, notes: c.notes, monthlyCapHours: c.monthlyCapHours ?? "", approvalNotRequired: c.approvalNotRequired ? 1 : 0, legalName: c.legalName, nationalId: c.nationalId, economicCode: c.economicCode, registrationNo: c.registrationNo, postalCode: c.postalCode, invoicePrefix: c.invoicePrefix }, c.id);
   const editProject = (p: Project) => openModal("project", { name: p.name, companyId: p.companyId ?? "", description: p.description, status: p.status, progress: p.progress, dueDate: p.dueDate, color: p.color }, p.id);
   const editContact = (c: Contact) => openModal("contact", { name: c.name, role: c.role, companyId: c.companyId ?? "", phone: c.phone, email: c.email, projectId: c.projectId ?? "" }, c.id);
-  const editFollowup = (t: Followup) => openModal("followup", { title: t.title, projectId: t.projectId, dueDate: t.dueDate, priority: t.priority, ownerSide: t.ownerSide, assignee: t.assignee, sharedWithClient: t.sharedWithClient ? 1 : 0 }, t.id);
+  const editFollowup = (t: Followup) => openModal("followup", { title: t.title, projectId: t.projectId ?? "", companyId: t.companyId ?? "", parentId: t.parentId ?? "", status: t.status, dueDate: t.dueDate, priority: t.priority, ownerSide: t.ownerSide, assignee: t.assignee, sharedWithClient: t.sharedWithClient ? 1 : 0 }, t.id);
   const editTime = (e: TimeEntry) => openModal("time", { projectId: e.projectId, person: e.person, workDate: e.workDate, hours: String(Math.round((e.minutes / 60) * 100) / 100), description: e.description, tags: e.tags.join(",") }, e.id);
   const newTime = (projectId?: number) => openModal("time", { projectId: projectId ?? "", person: (() => { try { return localStorage.getItem("lastPerson") || ""; } catch { return ""; } })(), workDate: todayISO(), hours: "", description: "", tags: "" });
   function value(key: string) { return String(form[key] ?? ""); }
@@ -184,10 +204,9 @@ export default function HomePage() {
   }
 
   const nav = [
-    { key: "overview" as Section, label: "نمای کلی", icon: LayoutGrid },
+    { key: "followups" as Section, label: "تسک‌ها", icon: ClipboardList, count: openTasks.length },
     { key: "projects" as Section, label: "پروژه‌ها", icon: FolderKanban, count: data.projects.length },
     { key: "companies" as Section, label: "شرکت‌ها", icon: Building2, count: data.companies.length },
-    { key: "followups" as Section, label: "پیگیری‌ها", icon: ClipboardList, count: openTasks.length },
     { key: "hours" as Section, label: "ساعت‌ها", icon: Clock3 },
     { key: "accounting" as Section, label: "حساب‌ها", icon: Receipt },
     { key: "contacts" as Section, label: "مخاطبین", icon: UsersRound },
@@ -222,22 +241,29 @@ export default function HomePage() {
   function TaskRow({ task, compact = false, hideProject = false }: { task: Followup; compact?: boolean; hideProject?: boolean }) {
     return <div className={`task-row ${compact ? "compact" : ""}`}>
       <button className={`task-check ${task.isDone ? "checked" : ""}`} data-tip={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} onClick={() => action("followup.toggle", { id: task.id, isDone: !task.isDone }, task.isDone ? "پیگیری باز شد" : "پیگیری انجام شد")}>{task.isDone && <Check size={13} strokeWidth={3} />}</button>
-      <div className="task-info"><button className={`task-name ${task.isDone ? "struck" : ""}`} data-tip="ویرایش پیگیری" onClick={() => editFollowup(task)}>{task.priority === "مهم" && !task.isDone && <span className="priority-badge">مهم</span>}{task.ownerSide === "client" && <span className="badge-client">برعهده‌ی کارفرما{task.assignee ? `: ${task.assignee}` : ""}</span>}{task.ownerSide !== "client" && task.assignee && <span className="badge-client">{task.assignee}</span>}{task.sharedWithClient && <span className="badge-shared">نمایان برای کارفرما</span>}{task.title}</button>{lastComment(task.id) && <div className="task-note">{lastComment(task.id)}</div>}{!hideProject && <button className="task-project" onClick={() => viewProject(task.projectId)}>{projectFor(task.projectId)?.name || "پروژه"}</button>}</div>
+      <div className="task-info"><button className={`task-name ${task.isDone ? "struck" : ""}`} data-tip="ویرایش پیگیری" onClick={() => editFollowup(task)}>{task.priority === "مهم" && !task.isDone && <span className="priority-badge">مهم</span>}{task.ownerSide === "client" && <span className="badge-client">برعهده‌ی کارفرما{task.assignee ? `: ${task.assignee}` : ""}</span>}{task.ownerSide !== "client" && task.assignee && <span className="badge-client">{task.assignee}</span>}{task.sharedWithClient && <span className="badge-shared">نمایان برای کارفرما</span>}{task.title}</button>{lastComment(task.id) && <div className="task-note">{lastComment(task.id)}</div>}{!hideProject && task.projectId && <button className="task-project" onClick={() => task.projectId && viewProject(task.projectId)}>{projectFor(task.projectId)?.name || "پروژه"}</button>}</div>
       <div className="task-end"><span className={`task-date ${task.isDone ? "" : !task.dueDate ? "" : task.dueDate < today ? "overdue" : task.dueDate === today ? "due-today" : ""}`} title={formatDate(task.dueDate, true)}>{task.isDone ? formatDate(task.dueDate) : relativeLabel(task.dueDate)}</span>{!compact && <><button className="icon-button tiny" data-tip="ویرایش" onClick={() => editFollowup(task)}><Pencil size={15} /></button><button className="icon-button tiny danger-on-hover" data-tip="حذف" onClick={() => remove("followup", task.id, task.title)}><Trash2 size={15} /></button></>}</div>
     </div>;
   }
 
-  return <div className="app-shell">
-    {mobileMenu && <div className="mobile-overlay" onClick={() => setMobileMenu(false)} />}
-    <aside className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
+  const taskDetail = modal === "followup" && editId !== null;
+  const detailTask = taskDetail ? data.followups.find(task => task.id === editId) : undefined;
+  const Frame = taskDetail ? "dialog" : "div";
+  return <div className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
+    {mobileMenu && <div className="mobile-overlay" onClick={closeMobileMenu} />}
+    <div className="sidebar-slot"><aside id="workspace-sidebar" className={`sidebar ${mobileMenu ? "sidebar-open" : ""}`}>
       <div className="brand"><div className="brand-mark"><Logo /></div><div><div className="brand-name">{BRAND.name}</div><div className="brand-sub">{BRAND.tagline}</div></div></div>
-      <div className="sidebar-section-label">منوی اصلی</div>
-      <nav className="nav-list">{nav.map(item => <button key={item.key} className={`nav-item ${section === item.key ? "nav-active" : ""}`} onClick={() => navigate(item.key)}><item.icon size={19} strokeWidth={1.8} /><span>{item.label}</span>{typeof item.count === "number" && <small>{digits(item.count)}</small>}</button>)}</nav>
-      <div className="sidebar-bottom"><form className="profile" method="post" action="/api/auth/logout"><div className="profile-avatar">ا</div><div className="profile-info"><strong>فضای کاری من</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div><button type="submit" className="icon-button tiny" data-tip="خروج"><LogOut size={17} /></button></form></div>
-    </aside>
+      <button ref={mobileCloseButton} type="button" className="icon-button mobile-sidebar-close" aria-label="بستن منو" onClick={closeMobileMenu}><X size={19} /></button>
+      <div className="sidebar-section-label">
+        <span>منوی اصلی</span>
+        <button type="button" className="icon-button sidebar-close" aria-label={sidebarOpen ? "جمع کردن منو" : "باز کردن منو"} data-tip={sidebarOpen ? "جمع کردن منو" : "باز کردن منو"} aria-controls="workspace-sidebar" aria-expanded={sidebarOpen} onClick={() => setSidebarOpen(open => !open)}>{sidebarOpen ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}</button>
+      </div>
+      <nav className="nav-list">{nav.map(item => <button key={item.key} aria-label={item.label} aria-current={section === item.key ? "page" : undefined} data-rail-label={item.label} className={`nav-item ${section === item.key ? "nav-active" : ""}`} onClick={() => navigate(item.key)}><item.icon size={19} strokeWidth={1.8} /><span>{item.label}</span>{typeof item.count === "number" && <small>{digits(item.count)}</small>}</button>)}</nav>
+      <div className="sidebar-bottom"><form className="profile" method="post" action="/api/auth/logout"><div className="profile-avatar">ا</div><div className="profile-info"><strong>فضای کاری من</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div><button type="submit" className="icon-button tiny" aria-label="خروج" data-tip="خروج"><LogOut size={17} /></button></form></div>
+    </aside></div>
 
     <main className="main-content">
-      <header className="topbar"><div className="topbar-right"><button className="icon-button mobile-trigger" onClick={() => setMobileMenu(true)}><Menu size={21} /></button><span>فضای کاری</span><span className="crumb-separator">/</span><strong>{selected ? selected.name : nav.find(n => n.key === section)?.label}</strong></div><GlobalSearch data={data} onPick={t => { if (t.section === "followups" || t.section === "contacts") navigate(t.section); else go(t.section, t.id); setMobileMenu(false); }} /><div className="topbar-left"><span className="today"><CalendarDays size={16} /> {formatToday()}</span><ThemeToggle /></div></header>
+      <header className="topbar"><div className="topbar-right"><button ref={mobileMenuButton} type="button" className="icon-button mobile-trigger" aria-label="باز کردن منو" aria-controls="workspace-sidebar" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={21} /></button><span>فضای کاری</span><span className="crumb-separator">/</span><strong>{selected ? selected.name : nav.find(n => n.key === section)?.label}</strong></div><GlobalSearch data={data} onPick={t => { if (t.section === "followups") { const task = data.followups.find(item => item.id === t.id); navigate("followups"); if (task) editFollowup(task); } else if (t.section === "contacts") navigate("contacts"); else go(t.section, t.id); setMobileMenu(false); }} /><div className="topbar-left"><span className="today"><CalendarDays size={16} /> {formatToday()}</span><ThemeToggle /></div></header>
       <div className="content-wrap">
         {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
         {loading ? <div className="loading-state"><Loader />در حال آماده‌سازی فضای کاری...</div> : selected ? <>
@@ -269,11 +295,8 @@ export default function HomePage() {
             <section className="panel detail-panel"><div className="panel-head"><div><h2>مخاطبین</h2><p>افراد این شرکت</p></div><button className="icon-button bordered" data-tip="افزودن مخاطب" onClick={() => openModal("contact", { companyId: selectedCompany.id })}><Plus size={18} /></button></div><div className="side-contacts">{data.contacts.filter(c => c.companyId === selectedCompany.id).length ? data.contacts.filter(c => c.companyId === selectedCompany.id).map(c => <div className="side-contact" key={c.id}><div className="contact-avatar">{initials(c.name)}</div><button type="button" data-tip="ویرایش مخاطب" onClick={() => editContact(c)}><strong>{c.name}</strong><span>{c.role || c.phone}</span></button><a href={c.phone ? `tel:${c.phone}` : c.email ? `mailto:${c.email}` : undefined} data-tip="تماس"><Phone size={16} /></a></div>) : <EmptyState icon={UsersRound} title="مخاطبی ثبت نشده" text="افراد این شرکت را اضافه کنید." />}</div></section>
           </div></div>}
         </> : section === "companies" ? <><div className="page-heading"><div><div className="eyebrow">مشتری‌ها</div><h1>شرکت‌ها</h1><p>هر شرکت با همه‌ی پروژه‌ها، مخاطبین و پیگیری‌هایش.</p></div><button className="button-primary" onClick={() => openModal("company")}><Plus size={19} /> شرکت جدید</button></div><div className="list-toolbar contacts-toolbar"><div className="list-count">{digits(data.companies.length)} شرکت</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی شرکت..." value={search} onChange={e => setSearch(e.target.value)} /></div></div>{visibleCompanies.length ? <div className="contacts-grid">{visibleCompanies.map(c => <CompanyCard key={c.id} company={c} />)}</div> : <EmptyState icon={Building2} title="شرکتی پیدا نشد" text="شرکت جدید اضافه کنید یا عبارت جستجو را تغییر دهید." />}</>
-        : section === "overview" ? <>
-          <div className="page-heading"><div><div className="eyebrow">داشبورد شما <span className="eyebrow-line" /></div><h1>سلام، روز خوبی داشته باشید <span className="wave">✳</span></h1><p>اینجا می‌توانید همه پروژه‌ها و کارهای پیش‌رو را در یک نگاه ببینید.</p></div><button className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={19} /> پروژه جدید</button></div>
-          <div className="overview-grid"><div className="overview-main"><div className="section-heading"><div><h2>پروژه‌های اخیر</h2><p>جریان کارهایی که در دست دارید</p></div><button className="text-link" onClick={() => navigate("projects")}>مشاهده همه <ArrowLeft size={17} /></button></div><div className="projects-grid">{data.projects.slice(0, 4).map(p => <ProjectCard key={p.id} project={p} />)}</div></div><div className="overview-side"><div className="section-heading"><div><h2>پیگیری‌های پیش‌رو</h2><p>چیزی از قلم نیفتد</p></div><button className="round-plus" data-tip="پیگیری جدید" onClick={() => openModal("followup", { projectId: data.projects[0]?.id || 0 })}><Plus size={18} /></button></div><div className="panel upcoming-panel">{openTasks.length ? openTasks.slice(0, 4).map(t => <TaskRow key={t.id} task={t} compact />) : <EmptyState icon={CheckCircle2} title="همه‌چیز انجام شده!" text="پیگیری بازی ندارید." />}<button className="panel-footer-link" onClick={() => navigate("followups")}>همه پیگیری‌ها <ArrowLeft size={16} /></button></div><div className="mini-note"><div className="mini-note-icon"><Sparkles size={19} /></div><div><strong>فضای ذهنی آزادتر</strong><p>هر نکته‌ای از جلسه یا گفتگو را داخل پروژه‌اش ثبت کنید تا همیشه دم دست باشد.</p></div></div></div></div>
-        </> : section === "projects" ? <><div className="page-heading"><div><div className="eyebrow">مدیریت پروژه‌ها</div><h1>پروژه‌ها</h1><p>همه پروژه‌ها و مسیر پیشرفت‌شان، در یک جا.</p></div><button className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={19} /> پروژه جدید</button></div><div className="list-toolbar"><div className="filter-tabs">{["همه", "در حال انجام", "در انتظار", "تکمیل شده"].map(s => <button key={s} className={statusFilter === s ? "filter-active" : ""} onClick={() => setStatusFilter(s)}>{s}</button>)}</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی پروژه..." value={search} onChange={e => setSearch(e.target.value)} /></div></div>{visibleProjects.length ? <div className="projects-grid all-projects">{visibleProjects.map(p => <ProjectCard key={p.id} project={p} />)}</div> : <EmptyState icon={FolderKanban} title="پروژه‌ای پیدا نشد" text="جستجو یا فیلتر را تغییر دهید، یا پروژه جدیدی بسازید." />}</>
-        : section === "followups" ? <><div className="page-heading"><div><div className="eyebrow">کارهای پیش‌رو</div><h1>پیگیری‌ها</h1><p>قدم‌های بعدی را مشخص کنید و چیزی را از یاد نبرید.</p></div><button className="button-primary" onClick={() => openModal("followup", { projectId: data.projects[0]?.id || 0 })}><Plus size={19} /> پیگیری جدید</button></div><div className="list-toolbar"><div className="filter-tabs">{["باز", "انجام‌شده", "همه"].map(s => <button key={s} className={taskFilter === s ? "filter-active" : ""} onClick={() => setTaskFilter(s)}>{s}</button>)}</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی پیگیری..." value={search} onChange={e => setSearch(e.target.value)} /></div></div><div className="panel full-list-panel">{visibleTasks.length ? visibleTasks.map(t => <TaskRow key={t.id} task={t} />) : <EmptyState icon={CheckCircle2} title="پیگیری‌ای پیدا نشد" text="فعلاً کاری در این بخش ندارید." />}</div></>
+        : section === "projects" ? <><div className="page-heading"><div><div className="eyebrow">مدیریت پروژه‌ها</div><h1>پروژه‌ها</h1><p>همه پروژه‌ها و مسیر پیشرفت‌شان، در یک جا.</p></div><button className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={19} /> پروژه جدید</button></div><div className="list-toolbar"><div className="filter-tabs">{["همه", "در حال انجام", "در انتظار", "تکمیل شده"].map(s => <button key={s} className={statusFilter === s ? "filter-active" : ""} onClick={() => setStatusFilter(s)}>{s}</button>)}</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی پروژه..." value={search} onChange={e => setSearch(e.target.value)} /></div></div>{visibleProjects.length ? <div className="projects-grid all-projects">{visibleProjects.map(p => <ProjectCard key={p.id} project={p} />)}</div> : <EmptyState icon={FolderKanban} title="پروژه‌ای پیدا نشد" text="جستجو یا فیلتر را تغییر دهید، یا پروژه جدیدی بسازید." />}</>
+        : section === "followups" ? <><div className="page-heading task-page-heading"><h1>تسک‌ها</h1><button className="button-primary" onClick={() => openModal("followup", {})}><Plus size={19} /> تسک جدید</button></div><TaskSheet tasks={data.followups} projects={data.projects} companies={data.companies} comments={data.followupComments} act={action} onEdit={editFollowup} onRemove={t => remove("followup", t.id, t.title)} onOpenProject={viewProject} /></>
         : section === "accounting" ? <AccountingSection data={data} companies={data.companies} api={acc} />
         : section === "hours" ? <HoursSection entries={data.timeEntries} companies={data.companies} onAdd={() => newTime()} onEdit={editTime} onDelete={e => remove("timeEntry", e.id, `${e.person} · ${formatDate(e.workDate)}`)} />
         : section === "mcp" ? <McpSection onCopied={setToast} />
@@ -283,7 +306,9 @@ export default function HomePage() {
     {weeklyFor && <ReportModal companyId={weeklyFor} companyName={companyFor(weeklyFor)?.name ?? ""} users={data.clientUsers.filter(u => u.companyId === weeklyFor)} mailConfigured={data.mailConfigured} onClose={() => setWeeklyFor(null)} onSent={m => { setWeeklyFor(null); setToast(m); load(); }} />}
     {acc.element}
     {toast && <div className="toast"><CheckCircle2 size={18} />{toast}</div>}
-    {modal && <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget) setModal(null); }}><div className="modal-card" role="dialog" aria-modal="true"><div className="modal-top"><div><div className="eyebrow">{BRAND.name}</div><h2>{modal === "project" ? editId ? "ویرایش پروژه" : "پروژه جدید" : modal === "time" ? editId ? "ویرایش ساعت" : "ثبت ساعت" : modal === "clientUser" ? "کاربر جدید کارفرما" : modal === "company" ? editId ? "ویرایش شرکت" : "شرکت جدید" : modal === "contact" ? editId ? "ویرایش مخاطب" : "مخاطب جدید" : modal === "activity" ? "ثبت در تاریخچه" : modal === "followup" ? editId ? "ویرایش پیگیری" : "پیگیری جدید" : "افزودن فایل"}</h2></div><button className="icon-button" onClick={() => setModal(null)}><X size={20} /></button></div>
+    {modal && <Frame ref={showTaskDialog} className={taskDetail ? "task-detail-dialog" : "modal-backdrop"} aria-labelledby={taskDetail ? "crm-modal-title" : undefined} onCancel={event => { event.preventDefault(); if (!busy) setModal(null); }} onMouseDown={e => { if (!busy && e.target === e.currentTarget) setModal(null); }}><div className={taskDetail ? "modal-card task-detail-card" : "modal-card"} role={taskDetail ? undefined : "dialog"} aria-modal={taskDetail ? undefined : true}><div className="modal-top"><div><div className="eyebrow">{taskDetail ? "جزئیات تسک" : BRAND.name}</div><h2 id="crm-modal-title">{modal === "project" ? editId ? "ویرایش پروژه" : "پروژه جدید" : modal === "time" ? editId ? "ویرایش ساعت" : "ثبت ساعت" : modal === "clientUser" ? "کاربر جدید کارفرما" : modal === "company" ? editId ? "ویرایش شرکت" : "شرکت جدید" : modal === "contact" ? editId ? "ویرایش مخاطب" : "مخاطب جدید" : modal === "activity" ? "ثبت در تاریخچه" : modal === "followup" ? editId ? detailTask?.title || "جزئیات تسک" : "تسک جدید" : "افزودن فایل"}</h2></div><button className="icon-button" aria-label="بستن پنجره" disabled={busy} onClick={() => setModal(null)}><X size={20} /></button></div>
+      {taskDetail && error && <div className="error-banner" role="alert">{error}</div>}
+      <div className={taskDetail ? "task-detail-columns" : undefined}>
       {modal === "file" ? <div className="modal-form"><label className="field"><span>دسته‌بندی</span><Select value={value("category") || "فایل"} onChange={v => change("category", v)} options={strOptions(["فایل", "قرارداد", "پیوست جلسه"])} /></label><input ref={fileInput} type="file" hidden onChange={e => { const file = e.target.files?.[0]; if (file) upload(file); }} /><button type="button" className="upload-area" onClick={() => fileInput.current?.click()}><UploadCloud size={30} /><strong>برای انتخاب فایل کلیک کنید</strong><span>تا سقف ۵ مگابایت · PDF، تصویر یا هر فایل دیگر</span></button><div className="modal-actions"><button className="button-secondary" onClick={() => setModal(null)}>انصراف</button></div></div> : <form className="modal-form" onSubmit={submit}>
         {modal === "project" && <><label className="field"><span>نام پروژه <b>*</b></span><input required placeholder="مثلاً طراحی وب‌سایت جدید" value={value("name")} onChange={e => change("name", e.target.value)} /></label>{companyPicker()}<label className="field"><span>توضیحات کوتاه</span><textarea rows={2} placeholder="این پروژه درباره چیست؟" value={value("description")} onChange={e => change("description", e.target.value)} /></label><div className="form-row"><label className="field"><span>وضعیت</span><Select value={value("status") || "در حال انجام"} onChange={v => change("status", v)} options={strOptions(["در حال انجام", "در انتظار", "تکمیل شده"])} /></label><div className="field"><span>موعد تحویل</span><JalaliDateInput value={value("dueDate")} onChange={v => change("dueDate", v)} /></div></div><label className="field"><span>درصد پیشرفت: {digits(Number(form.progress || 0))}٪</span><input type="range" min="0" max="100" value={Number(form.progress || 0)} onChange={e => change("progress", Number(e.target.value))} /></label><div className="field"><span>رنگ پروژه</span><div className="color-options">{colors.map(c => <button type="button" key={c} className={value("color") === c ? "selected-color" : ""} style={{ backgroundColor: c }} onClick={() => change("color", c)}>{value("color") === c && <Check size={15} />}</button>)}</div></div></>}
         {modal === "contact" && <><label className="field"><span>نام و نام خانوادگی <b>*</b></span><input required placeholder="نام مخاطب" value={value("name")} onChange={e => change("name", e.target.value)} /></label><div className="form-row"><label className="field"><span>سمت</span><input placeholder="مثلاً مدیر پروژه" value={value("role")} onChange={e => change("role", e.target.value)} /></label>{companyPicker("شرکت")}</div><div className="form-row"><label className="field"><span>شماره تماس</span><input placeholder="۰۹۱۲..." value={value("phone")} onChange={e => change("phone", e.target.value)} /></label><label className="field"><span>ایمیل</span><input type="email" dir="ltr" placeholder="name@example.com" value={value("email")} onChange={e => change("email", e.target.value)} /></label></div><label className="field"><span>پروژه مرتبط</span><Select value={value("projectId")} onChange={v => change("projectId", v)} options={[{ value: "", label: "بدون پروژه" }, ...data.projects.map(p => ({ value: String(p.id), label: p.name }))]} /></label></>}
@@ -295,10 +320,22 @@ export default function HomePage() {
           <div className="field"><span>برچسب (کارفرما می‌بیند)</span><TagInput value={value("tags").split(",").filter(Boolean)} onChange={tags => change("tags", tags.join(","))} suggestions={knownTags} /></div></>}
         {modal === "clientUser" && <><label className="field"><span>ایمیل کارفرما <b>*</b></span><input required type="email" dir="ltr" placeholder="name@company.com" value={value("email")} onChange={e => change("email", e.target.value)} /></label><label className="field"><span>نام</span><input placeholder="مثلاً کوشا" value={value("name")} onChange={e => change("name", e.target.value)} /></label><p className="login-hint">این فرد با همین ایمیل از صفحه‌ی ورود کارفرما لینک می‌گیرد و فقط گزارش همین شرکت را می‌بیند.</p></>}
         {modal === "company" && <><label className="field"><span>نام شرکت <b>*</b></span><input required placeholder="مثلاً شرکت آواکتان" value={value("name")} onChange={e => change("name", e.target.value)} /></label><label className="field"><span>حوزه‌ی فعالیت</span><input placeholder="مثلاً منابع انسانی، تبلیغات آنلاین" value={value("industry")} onChange={e => change("industry", e.target.value)} /></label><div className="form-row"><label className="field"><span>تلفن</span><input placeholder="۰۲۱..." value={value("phone")} onChange={e => change("phone", e.target.value)} /></label><label className="field"><span>ایمیل</span><input type="email" dir="ltr" placeholder="info@example.com" value={value("email")} onChange={e => change("email", e.target.value)} /></label></div><label className="field"><span>وب‌سایت</span><input dir="ltr" placeholder="example.com" value={value("website")} onChange={e => change("website", e.target.value)} /></label><label className="field"><span>آدرس</span><input placeholder="آدرس دفتر" value={value("address")} onChange={e => change("address", e.target.value)} /></label><label className="field"><span>سقف ساعت ماهانه (اختیاری)</span><input type="number" min="1" max="744" placeholder="مثلاً ۴۰" value={value("monthlyCapHours")} onChange={e => change("monthlyCapHours", e.target.value)} /></label><details className="money-legal"><summary>مشخصات حقوقی برای فاکتور</summary><label className="field"><span>نام ثبتی (روی فاکتور)</span><input placeholder="مثلاً شرکت آواکتان قشم (سهامی خاص)" value={value("legalName")} onChange={e => change("legalName", e.target.value)} /></label><div className="form-row"><label className="field"><span>شناسهٔ ملی</span><input dir="ltr" value={value("nationalId")} onChange={e => change("nationalId", e.target.value)} /></label><label className="field"><span>کد اقتصادی</span><input dir="ltr" value={value("economicCode")} onChange={e => change("economicCode", e.target.value)} /></label></div><div className="form-row"><label className="field"><span>شمارهٔ ثبت</span><input dir="ltr" value={value("registrationNo")} onChange={e => change("registrationNo", e.target.value)} /></label><label className="field"><span>کد پستی</span><input dir="ltr" value={value("postalCode")} onChange={e => change("postalCode", e.target.value)} /></label></div><label className="field"><span>پیشوند شمارهٔ فاکتور</span><input dir="ltr" placeholder="مثلاً AVK" value={value("invoicePrefix")} onChange={e => change("invoicePrefix", e.target.value.toUpperCase())} /></label></details><label className="weekly-check"><input type="checkbox" checked={value("approvalNotRequired") === "1"} onChange={e => change("approvalNotRequired", e.target.checked ? 1 : 0)} />این مشتری نیاز به تایید ساعت‌ها ندارد</label><label className="field"><span>یادداشت</span><textarea rows={3} placeholder="هر نکته‌ای درباره‌ی این مشتری" value={value("notes")} onChange={e => change("notes", e.target.value)} /></label></>}
-        {modal === "followup" && <><label className="field"><span>عنوان پیگیری <b>*</b></span><input required placeholder="مثلاً ارسال پیشنهاد نهایی" value={value("title")} onChange={e => change("title", e.target.value)} /></label><label className="field"><span>پروژه مرتبط <b>*</b></span><Select required value={value("projectId")} onChange={v => change("projectId", v)} placeholder="انتخاب پروژه" options={data.projects.map(p => ({ value: String(p.id), label: p.name }))} /></label><div className="form-row"><div className="field"><span>زمان پیگیری</span><JalaliDateInput value={value("dueDate")} onChange={v => change("dueDate", v)} withShortcuts /></div><label className="field"><span>اولویت</span><Select value={value("priority") || "معمولی"} onChange={v => change("priority", v)} options={strOptions(["معمولی", "مهم"])} /></label></div><div className="form-row"><label className="field"><span>برعهده‌ی</span><Select value={value("ownerSide") || "team"} onChange={v => change("ownerSide", v)} options={[{ value: "team", label: "تیم ما" }, { value: "client", label: "کارفرما" }]} /></label><label className="field"><span>نام مسئول</span><input placeholder="مثلاً مهدی یا شیوا" value={value("assignee")} onChange={e => change("assignee", e.target.value)} /></label></div>{editId && <div className="field"><span>یادداشت‌ها (فقط برای خودتان)</span><div className="fc-add"><textarea rows={2} placeholder="مثلاً پیگیری کردم، گفتند تا پس‌فردا جواب می‌دهند" value={value("newComment")} onChange={e => change("newComment", e.target.value)} /><button type="button" className="button-secondary" disabled={busy || !value("newComment").trim()} onClick={addFollowupComment}>ثبت یادداشت</button></div>{data.followupComments.filter(c => c.followupId === editId).map(c => <div className="fc-item" key={c.id}><div className="fc-meta"><span>{formatDate(c.createdAt, true)}</span><button type="button" className="icon-button tiny danger-on-hover" data-tip="حذف یادداشت" onClick={() => removeFollowupComment(c.id)}><Trash2 size={14} /></button></div><p>{c.body}</p></div>)}</div>}<label className="weekly-check"><input type="checkbox" checked={value("sharedWithClient") === "1"} onChange={e => change("sharedWithClient", e.target.checked ? 1 : 0)} />نمایش به کارفرما (در پورتال و ایمیل هفتگی دیده می‌شود)</label></>}
+        {modal === "followup" && <><label className="field"><span>عنوان پیگیری <b>*</b></span><input required placeholder="مثلاً ارسال پیشنهاد نهایی" value={value("title")} onChange={e => change("title", e.target.value)} /></label><div className="form-row"><label className="field"><span>پروژه (اختیاری)</span><Select searchable value={value("projectId")} onChange={v => change("projectId", v)} placeholder="بدون پروژه" options={[{ value: "", label: "— بدون پروژه —" }, ...data.projects.map(p => ({ value: String(p.id), label: p.name }))]} /></label><label className="field"><span>شرکت (اختیاری)</span><Select searchable value={value("companyId")} onChange={v => change("companyId", v)} placeholder="بدون شرکت" options={[{ value: "", label: "— بدون شرکت —" }, ...data.companies.map(c => ({ value: String(c.id), label: c.name }))]} /></label></div><div className="form-row"><div className="field"><span>زمان پیگیری</span><JalaliDateInput value={value("dueDate")} onChange={v => change("dueDate", v)} withShortcuts /></div><label className="field"><span>اولویت</span><Select value={value("priority") || "معمولی"} onChange={v => change("priority", v)} options={strOptions([...PRIORITIES])} /></label></div><label className="field"><span>تسک والد (اختیاری)</span><Select searchable value={value("parentId")} onChange={v => change("parentId", v)} options={[{ value: "", label: "بدون تسک والد" }, ...data.followups.filter(task => {
+          const visited = new Set<number>();
+          let ancestor: Followup | undefined = task;
+          while (ancestor) {
+            if (ancestor.id === editId || visited.has(ancestor.id)) return false;
+            visited.add(ancestor.id);
+            const parentId: number | null = ancestor.parentId;
+            ancestor = data.followups.find(candidate => candidate.id === parentId);
+          }
+          return true;
+        }).map(task => ({ value: String(task.id), label: task.title }))]} /></label><label className="field"><span>وضعیت</span><Select value={value("status") || "باز"} onChange={v => change("status", v)} options={strOptions([...TASK_STATUSES])} /></label><div className="form-row"><label className="field"><span>برعهده‌ی</span><Select value={value("ownerSide") || "team"} onChange={v => change("ownerSide", v)} options={[{ value: "team", label: "تیم ما" }, { value: "client", label: "کارفرما" }]} /></label><label className="field"><span>نام مسئول</span><input placeholder="مثلاً مهدی یا شیوا" value={value("assignee")} onChange={e => change("assignee", e.target.value)} /></label></div><label className="weekly-check"><input type="checkbox" checked={value("sharedWithClient") === "1"} onChange={e => change("sharedWithClient", e.target.checked ? 1 : 0)} />نمایش به کارفرما (در پورتال و ایمیل هفتگی دیده می‌شود)</label></>}
         <div className="modal-actions"><button type="button" className="button-secondary" onClick={() => setModal(null)}>انصراف</button><button type="submit" disabled={busy} className="button-primary">{busy ? "در حال ذخیره..." : editId ? "ذخیره تغییرات" : "ثبت اطلاعات"} <ArrowLeft size={17} /></button></div>
       </form>}
-    </div></div>}
+      {taskDetail && <TaskConversation key={editId} comments={data.followupComments.filter(comment => comment.followupId === editId)} busy={busy} onSend={addFollowupComment} onRemove={removeFollowupComment} />}
+      </div>
+    </div></Frame>}
   </div>;
 }
 

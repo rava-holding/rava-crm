@@ -5,8 +5,8 @@ import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES } from "@/lib/constants";
-export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES };
+import { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES } from "@/lib/constants";
+export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES };
 
 export class CrmError extends Error {}
 
@@ -69,13 +69,19 @@ export async function searchContacts(search = "") {
 }
 
 export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" | "all";
-export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string) {
-  const rows = await db.select({ followup: followups, projectName: projects.name, client: projects.client })
-    .from(followups).innerJoin(projects, eq(followups.projectId, projects.id))
-    .where(and(isNull(followups.deletedAt), isNull(projects.deletedAt), projectId ? eq(followups.projectId, projectId) : undefined))
+export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean };
+export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string, filter: FollowupFilter = {}) {
+  const pid = projectId ?? filter.projectId;
+  const rows = await db.select({ followup: followups, projectName: projects.name, client: projects.client, projectCompanyId: projects.companyId, projectDeletedAt: projects.deletedAt })
+    .from(followups).leftJoin(projects, eq(followups.projectId, projects.id))
+    .where(and(isNull(followups.deletedAt), pid ? eq(followups.projectId, pid) : undefined, filter.parentId ? eq(followups.parentId, filter.parentId) : undefined))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   const today = todayISO();
-  return rows.map(r => ({ ...r.followup, projectName: r.projectName, client: r.client })).filter(f => {
+  const now = Date.now();
+  return rows.filter(r => !r.projectDeletedAt).map(r => ({ ...r.followup, companyId: r.followup.companyId ?? r.projectCompanyId, projectName: r.projectName, client: r.client })).filter(f => {
+    if (filter.companyId && f.companyId !== filter.companyId) return false;
+    if (filter.status && f.status !== filter.status) return false;
+    if (!filter.includeSnoozed && f.snoozedUntil && +f.snoozedUntil > now && !f.isDone) return false;
     if (ownerSide && f.ownerSide !== ownerSide) return false;
     if (scope === "all") return true;
     if (scope === "done") return f.isDone;
@@ -131,7 +137,7 @@ export async function getCompany(id: number) {
   const ids = companyProjects.map(p => p.id);
   const [companyContacts, openFollowups, recentActivities] = await Promise.all([
     db.select().from(contacts).where(and(eq(contacts.companyId, id), isNull(contacts.deletedAt))).orderBy(asc(contacts.name)),
-    ids.length ? db.select().from(followups).where(and(inArray(followups.projectId, ids), eq(followups.isDone, false), isNull(followups.deletedAt))).orderBy(asc(followups.dueDate)) : [],
+    db.select().from(followups).where(and(or(ids.length ? inArray(followups.projectId, ids) : undefined, eq(followups.companyId, id)), eq(followups.isDone, false), isNull(followups.deletedAt))).orderBy(asc(followups.dueDate)),
     ids.length ? db.select().from(activities).where(and(inArray(activities.projectId, ids), isNull(activities.deletedAt))).orderBy(desc(activities.createdAt)).limit(10) : [],
   ]);
   return { ...company, projects: companyProjects, contacts: companyContacts, openFollowups, recentActivities };
@@ -235,7 +241,7 @@ async function contactValues(input: Input, partial: boolean) {
   const company = await resolveCompany(input, "company");
   if (company !== undefined) { v.companyId = company?.id ?? null; v.company = company?.name ?? ""; }
   else if (!partial) { v.companyId = null; v.company = ""; }
-  if (!partial || has(input, "projectId")) v.projectId = await projectRef(input.projectId, false);
+  if (!partial || has(input, "projectId") || input.projectId === null) v.projectId = await projectRef(input.projectId, false);
   return v;
 }
 export async function createContact(input: Input) {
@@ -254,23 +260,76 @@ export async function addActivity(input: Input) {
   return one(db.insert(activities).values({ projectId, title, kind: oneOf(ACTIVITY_KINDS, input.kind, "یادداشت"), content: text(input.content) }).returning(), "ثبت ممکن نشد.");
 }
 
-async function followupValues(input: Input, partial: boolean) {
+async function companyRef(value: unknown) {
+  const id = number(value);
+  if (!id) return null;
+  await one(db.select({ id: companies.id }).from(companies).where(and(eq(companies.id, id), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
+  return id;
+}
+/** A parent must exist and must not be the task itself or one of its descendants. */
+async function parentRef(value: unknown, selfId?: number) {
+  const id = number(value);
+  if (!id) return null;
+  if (selfId && id === selfId) throw new CrmError("تسک نمی‌تواند زیرتسک خودش باشد.");
+  let cursor: number | null = id;
+  const visited = new Set<number>();
+  while (cursor) {
+    if (visited.has(cursor)) throw new CrmError("زنجیرهٔ تسک‌های والد حلقه دارد.");
+    visited.add(cursor);
+    const [row]: { id: number; parentId: number | null }[] = await db.select({ id: followups.id, parentId: followups.parentId }).from(followups).where(and(eq(followups.id, cursor), isNull(followups.deletedAt)));
+    if (!row) throw new CrmError("تسک والد پیدا نشد.");
+    if (selfId && row.parentId === selfId) throw new CrmError("تسک نمی‌تواند زیرتسکِ زیرتسک خودش باشد.");
+    cursor = row.parentId;
+  }
+  return id;
+}
+/** ISO datetime, or `hours` / `days` from now. null clears. */
+export function snoozeUntil(input: Input): Date | null | undefined {
+  if (has(input, "snoozedUntil")) {
+    const raw = input.snoozedUntil;
+    if (raw === "" || raw === null) return null;
+    const d = new Date(String(raw));
+    if (Number.isNaN(+d)) throw new CrmError("زمان اسنوز نامعتبر است (قالب ISO مثل 2026-11-22T17:00:00+03:30).");
+    return d;
+  }
+  if (has(input, "hours")) return new Date(Date.now() + number(input.hours) * 3_600_000);
+  if (has(input, "days")) return new Date(Date.now() + number(input.days) * 86_400_000);
+  return undefined;
+}
+async function followupValues(input: Input, partial: boolean, selfId?: number) {
   const v: Partial<typeof followups.$inferInsert> = {};
-  if (!partial || has(input, "projectId")) v.projectId = (await projectRef(input.projectId, true))!;
-  if (!partial || has(input, "title")) { v.title = text(input.title); if (!v.title) throw new CrmError("عنوان پیگیری الزامی است."); }
+  if (has(input, "parentId") || input.parentId === null) v.parentId = await parentRef(input.parentId, selfId);
+  if (!partial || has(input, "projectId") || input.projectId === null) v.projectId = await projectRef(input.projectId, false);
+  if (!partial || has(input, "companyId") || input.companyId === null) v.companyId = await companyRef(input.companyId);
+  if (!partial || has(input, "title")) { v.title = text(input.title); if (!v.title) throw new CrmError("عنوان تسک الزامی است."); }
   if (!partial || has(input, "dueDate")) v.dueDate = date(input.dueDate);
   if (!partial || has(input, "priority")) v.priority = oneOf(PRIORITIES, input.priority, "معمولی");
   if (!partial || has(input, "ownerSide")) v.ownerSide = oneOf(OWNER_SIDES, input.ownerSide, "team");
   if (!partial || has(input, "assignee")) v.assignee = text(input.assignee);
   if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
-  if (has(input, "isDone")) { v.isDone = Boolean(input.isDone); v.doneByClientUserId = null; v.completedAt = v.isDone ? new Date() : null; }
+  const snooze = snoozeUntil(input);
+  if (snooze !== undefined) v.snoozedUntil = snooze;
+  // status and isDone are one thing: finishing clears the snooze.
+  const status = has(input, "status") ? oneOf(TASK_STATUSES, input.status, "باز") : has(input, "isDone") ? (input.isDone ? "انجام‌شده" : "باز") : undefined;
+  if (status) { v.status = status; v.isDone = status === "انجام‌شده"; v.doneByClientUserId = null; v.completedAt = v.isDone ? new Date() : null; if (v.isDone) v.snoozedUntil = null; }
   return v;
 }
 export async function createFollowup(input: Input) {
-  return one(db.insert(followups).values(await followupValues(input, false) as typeof followups.$inferInsert).returning(), "ساخت پیگیری ممکن نشد.");
+  const v = await followupValues(input, false);
+  // A sub-task without its own project/company follows its parent.
+  if (v.parentId && !("projectId" in input) && !("companyId" in input)) {
+    const [p] = await db.select({ projectId: followups.projectId, companyId: followups.companyId }).from(followups).where(eq(followups.id, v.parentId));
+    if (p) { v.projectId = p.projectId; v.companyId = p.companyId; }
+  }
+  return one(db.insert(followups).values(v as typeof followups.$inferInsert).returning(), "ساخت تسک ممکن نشد.");
 }
 export async function updateFollowup(id: number, input: Input) {
-  return one(db.update(followups).set(await followupValues(input, true)).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
+  return one(db.update(followups).set(await followupValues(input, true, id)).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "تسک پیدا نشد.");
+}
+export async function snoozeFollowup(id: number, input: Input) {
+  const until = snoozeUntil(input);
+  if (until === undefined) throw new CrmError("زمان اسنوز را مشخص کنید (snoozedUntil، hours یا days).");
+  return one(db.update(followups).set({ snoozedUntil: until }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "تسک پیدا نشد.");
 }
 export async function listFollowupComments(followupId: number) {
   return db.select().from(followupComments).where(eq(followupComments.followupId, followupId)).orderBy(desc(followupComments.createdAt), desc(followupComments.id));
@@ -283,7 +342,7 @@ export async function addFollowupComment(followupId: number, input: Input) {
   return one(db.insert(followupComments).values({ followupId, body }).returning(), "ثبت یادداشت ممکن نشد.");
 }
 export async function setFollowupDone(id: number, isDone: boolean) {
-  return one(db.update(followups).set({ isDone, completedAt: isDone ? new Date() : null }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
+  return one(db.update(followups).set({ isDone, status: isDone ? "انجام‌شده" : "باز", completedAt: isDone ? new Date() : null, ...(isDone ? { snoozedUntil: null } : {}) }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
 }
 
 export const MAX_FILE_DATA_URL = 7_000_000; // ~5MB file as base64

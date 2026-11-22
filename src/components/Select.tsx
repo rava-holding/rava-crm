@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, KeyboardEvent } from "react";
-import { Check, ChevronDown, Search } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 
 // The project's own dropdowns. Never use the browser's native <select>/<datalist> (see CLAUDE.md).
 
@@ -67,7 +67,7 @@ export function Select({ value, onChange, options, placeholder = "انتخاب �
     </button>
     {required && <input className="sel-proxy" tabIndex={-1} aria-hidden required value={value} onChange={() => {}} />}
     {open && place && <div ref={pop} id={listId} role="listbox" className="sel-pop" style={style(place)}>
-      {withSearch && <div className="sel-search"><Search size={14} /><input autoFocus placeholder="جستجو..." value={query} onChange={e => { setQuery(e.target.value); setActive(0); }} /></div>}
+      {withSearch && <div className="sel-search"><input aria-label="جستجو در گزینه‌ها" autoFocus placeholder="جستجو..." value={query} onChange={e => { setQuery(e.target.value); setActive(0); }} /></div>}
       <div className="sel-list">{shown.length ? shown.map((o, i) => <div key={o.value} data-i={i} role="option" aria-selected={o.value === value} className={`sel-opt ${i === active ? "active" : ""} ${o.value === value ? "selected" : ""}`} onMouseEnter={() => setActive(i)} onMouseDown={e => { e.preventDefault(); pick(o); }}><span>{o.label}</span>{o.value === value && <Check size={15} />}</div>) : <div className="sel-empty">موردی پیدا نشد</div>}</div>
     </div>}
   </div>;
