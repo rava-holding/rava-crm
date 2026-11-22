@@ -200,6 +200,10 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
             <button type="button" className="icon-button tiny danger-on-hover icon-hover-trash" aria-label="حذف تسک" data-tip="حذف" onClick={() => onRemove(t)}><Trash2 size={14} /></button>
           </span>
           </div>
+          {(proj(t.projectId) || comp(t.companyId)) && <div className="ts-subline">
+            {comp(t.companyId) && <span className="ts-subline-company">{comp(t.companyId)!.name}</span>}
+            {proj(t.projectId) && <span className="ts-subline-project">{proj(t.projectId)!.name}</span>}
+          </div>}
         </div></td>
         <td className="ts-cell ts-status" data-label="وضعیت"><Select className="ts-sel" value={t.status} onChange={v => set(t, { status: v })} options={TASK_STATUSES.map(s => ({ value: s, label: s }))} /></td>
         <td className="ts-cell ts-priority" data-label="اولویت"><Select className="ts-sel" value={t.priority} onChange={v => set(t, { priority: v })} options={PRIORITIES.map(p => ({ value: p, label: p }))} /></td>
@@ -239,18 +243,24 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
 }
 
 function DueCell({ task, onChange }: { task: SheetTask; onChange: (v: string) => void }) {
-  const [open, setOpen] = useState(false);
+  const [anchor, setAnchor] = useState<DOMRect | null>(null);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open) return;
-    const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest(".rmdp-container, .crm-calendar")) setOpen(false); };
-    document.addEventListener("mousedown", down); return () => document.removeEventListener("mousedown", down);
-  }, [open]);
+    if (!anchor) return;
+    const down = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node) && !(e.target as HTMLElement).closest(".rmdp-container, .crm-calendar")) setAnchor(null); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") setAnchor(null); };
+    document.addEventListener("mousedown", down); document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key); };
+  }, [anchor]);
   const days = task.dueDate ? daysFromToday(task.dueDate) : null;
+  const width = 240, height = 190;
+  const left = anchor ? Math.min(Math.max(8, anchor.right - width), window.innerWidth - width - 8) : 0;
+  const top = anchor ? (anchor.bottom + 6 + height > window.innerHeight ? Math.max(8, anchor.top - height - 6) : anchor.bottom + 6) : 0;
   return <div ref={ref} className="ts-due-in">
-    {!open
-      ? <button type="button" className="ts-due-btn" data-tip={task.dueDate ? formatDate(task.dueDate, true) : undefined} onClick={() => setOpen(true)}>{task.dueDate ? (days !== null && days > 6 ? formatDate(task.dueDate) : relativeLabel(task.dueDate)) : <span className="ts-dash">—</span>}</button>
-      : <JalaliDateInput value={task.dueDate} onChange={v => { onChange(v); setOpen(false); }} withShortcuts />}
+    <button type="button" className="ts-due-btn" data-tip={task.dueDate ? formatDate(task.dueDate, true) : undefined} onClick={e => setAnchor(anchor ? null : e.currentTarget.getBoundingClientRect())}>{task.dueDate ? (days !== null && days > 6 ? formatDate(task.dueDate) : relativeLabel(task.dueDate)) : <span className="ts-dash">—</span>}</button>
+    {anchor && <div className="ts-due-pop" style={{ left, top, width }} role="dialog" aria-label="تنظیم موعد">
+      <JalaliDateInput value={task.dueDate} onChange={v => { onChange(v); setAnchor(null); }} withShortcuts />
+    </div>}
   </div>;
 }
 
