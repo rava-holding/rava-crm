@@ -5,7 +5,7 @@ import { ArrowUpLeft, BellOff, Check, ChevronDown, ChevronLeft, MessageSquareTex
 import { Select } from "@/components/Select";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
 import { normalizeSearch } from "@/lib/tags";
-import { PRIORITIES, TASK_STATUSES } from "@/lib/constants";
+import { PRIORITIES, TASK_CANCELLED, TASK_ON_HOLD, TASK_STATUSES } from "@/lib/constants";
 import { addDaysISO, dateToISO, daysFromToday, digits, formatDate, relativeLabel, todayISO } from "@/lib/dates";
 
 // The task sheet: the CRM home page. One row per task (follow-up), Excel-like inline editing, sub-tasks, snooze.
@@ -17,9 +17,10 @@ type SheetComment = { followupId: number; body: string };
 type Act = (name: string, payload: Record<string, unknown>, success?: string) => Promise<boolean>;
 
 const PRIORITY_RANK: Record<string, number> = { فوری: 0, مهم: 1, معمولی: 2, کم: 3 };
-const STATUS_ORDER = ["در جریان", "باز", "انجام‌شده"];
-const FILTERS = [["active", "فعال"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["all", "همه"]] as const;
+const STATUS_ORDER = ["در جریان", "باز", TASK_ON_HOLD, "انجام‌شده", TASK_CANCELLED];
+const FILTERS = [["active", "فعال"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["cancelled", "لغوشده"], ["all", "همه"]] as const;
 type FilterKey = typeof FILTERS[number][0];
+const chipKind = (s: string) => s === "در جریان" ? "doing" : s === "باز" ? "open" : s === TASK_ON_HOLD ? "hold" : s === TASK_CANCELLED ? "cancelled" : "done";
 
 const TEHRAN = "+03:30";
 const at = (iso: string, hhmm: string) => new Date(`${iso}T${hhmm}:00${TEHRAN}`);
@@ -139,9 +140,10 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
     if (assignee && t.assignee !== assignee) return false;
     if (search && !normalizeSearch(sheetName(t)).includes(search)) return false;
     if (filter === "snoozed") return isSnoozed(t, now);
-    if (filter === "done") return t.isDone;
+    if (filter === "done") return t.status === "انجام‌شده";
+    if (filter === "cancelled") return t.status === TASK_CANCELLED;
     if (filter === "all") return true;
-    if (filter === "today") return !t.isDone && !!t.dueDate && t.dueDate <= today;
+    if (filter === "today") return !t.isDone && t.status !== TASK_ON_HOLD && !!t.dueDate && t.dueDate <= today;
     return !t.isDone;
   }
   /** A task is shown when it passes, or when a descendant passes (so the path stays visible). */
@@ -173,7 +175,7 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
     const allKids = children.get(t.id) ?? [];
     const open = Boolean(search || assignee) || !collapsed.has(t.id);
     const snoozed = isSnoozed(t, now);
-    const overdue = !t.isDone && !!t.dueDate && t.dueDate < today;
+    const overdue = !t.isDone && t.status !== TASK_ON_HOLD && !!t.dueDate && t.dueDate < today;
     const link = proj(t.projectId) ?? undefined;
     const note = lastNote.get(t.id);
     return <Fragment key={t.id}>
@@ -230,7 +232,7 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
         <thead><tr><th className="ts-check" /><th>عنوان</th><th>وضعیت</th><th>اولویت</th><th>پروژه / شرکت</th><th>موعد</th><th>اسنوز</th><th>مسئول</th></tr></thead>
         <tbody>
           {groups.map(g => <Fragment key={g.status}>
-            <tr className="ts-group"><td colSpan={8}><div className="ts-group-head"><span className={`ts-chip ts-chip-${g.status === "در جریان" ? "doing" : g.status === "باز" ? "open" : "done"}`}>{g.status}</span><b>{digits(g.items.length)}</b></div></td></tr>
+            <tr className="ts-group"><td colSpan={8}><div className="ts-group-head"><span className={`ts-chip ts-chip-${chipKind(g.status)}`}>{g.status}</span><b>{digits(g.items.length)}</b></div></td></tr>
             {g.items.map(t => renderRow(t, 0))}
           </Fragment>)}
           <tr className="ts-add-row"><td /><td colSpan={7}><div className="ts-add"><Plus size={15} /><input className="ts-add-input" placeholder="تسک جدید… (عنوان را بنویسید و Enter بزنید)" readOnly={adding} value={newTitle} onChange={e => setNewTitle(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { void addTask(newTitle); } }} /></div></td></tr>

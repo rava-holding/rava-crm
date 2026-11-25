@@ -85,7 +85,7 @@ export const mcpHandler = createMcpHandler(server => {
     sharedWithClient: z.boolean().optional().describe("Show this task to the client in their portal and weekly email. Default false. Only set true when the user explicitly asks."),
     companyId: id.nullable().optional().describe("Link the task to a company without a project (a project already implies its company)"),
     parentId: id.nullable().optional().describe("Make this a sub-task of another task (any depth)"),
-    status: z.enum(crm.TASK_STATUSES).optional().describe("باز / در جریان / انجام‌شده (انجام‌شده = done)"),
+    status: z.enum(crm.TASK_STATUSES).optional().describe("باز / در جریان / معلق (on hold — paused, stays open) / انجام‌شده (done) / لغوشده (cancelled — closed without being done; reversible by setting another status)"),
     snoozedUntil: z.string().optional().describe("Hide the task from the owner's task sheet until this ISO datetime (e.g. 2026-11-22T17:00:00+03:30); empty string clears"),
   };
   server.registerTool("crm_overview", {

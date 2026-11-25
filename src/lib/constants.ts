@@ -2,7 +2,11 @@
 export const PROJECT_STATUSES = ["در حال انجام", "در انتظار", "تکمیل شده"] as const;
 export const ACTIVITY_KINDS = ["یادداشت", "جلسه", "گفتگو"] as const;
 export const PRIORITIES = ["فوری", "مهم", "معمولی", "کم"] as const;
-export const TASK_STATUSES = ["باز", "در جریان", "انجام‌شده"] as const;
+export const TASK_STATUSES = ["باز", "در جریان", "معلق", "انجام‌شده", "لغوشده"] as const;
+export const TASK_ON_HOLD = "معلق";
+export const TASK_CANCELLED = "لغوشده";
+// Closed tasks leave the open lists; لغوشده is closed without counting as completed work.
+export const isTaskClosed = (status: string) => status === "انجام‌شده" || status === TASK_CANCELLED;
 export const FILE_CATEGORIES = ["فایل", "قرارداد", "پیوست جلسه"] as const;
 export type FileCategory = (typeof FILE_CATEGORIES)[number];
 export const PROJECT_COLORS = ["#0B7A6B", "#F07A5F", "#2B5FC9", "#0A5249", "#74C7B5"] as const;

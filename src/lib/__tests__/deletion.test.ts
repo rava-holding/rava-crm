@@ -62,6 +62,32 @@ describe("task sheet over MCP", () => {
     expect((await rpc("update_followup", { followupId: leaf.id, status: "انجام‌شده" })).json)
       .toMatchObject({ isDone: true, status: "انجام‌شده" });
   });
+
+  it("supports on-hold and cancelled statuses", async () => {
+    const t = (await rpc("create_followup", { title: "تسک قابل لغو" })).json;
+    expect((await rpc("update_followup", { followupId: t.id, status: "معلق" })).json)
+      .toMatchObject({ status: "معلق", isDone: false });
+    expect((await rpc("update_followup", { followupId: t.id, status: "لغوشده" })).json)
+      .toMatchObject({ status: "لغوشده", isDone: true });
+    // cancelled tasks leave the open scope
+    expect((await rpc("list_followups", { scope: "open" })).json).toEqual([]);
+    expect((await rpc("list_followups", { scope: "all", status: "لغوشده" })).json).toMatchObject([{ id: t.id }]);
+    // cancellation is reversible
+    expect((await rpc("update_followup", { followupId: t.id, status: "باز" })).json)
+      .toMatchObject({ status: "باز", isDone: false });
+  });
+
+  it("cancelled work never counts as completed in client reports; on-hold work is not pushed as next", async () => {
+    const cancelled = (await rpc("create_followup", { title: "کار لغوشده", projectId, sharedWithClient: true })).json;
+    await rpc("update_followup", { followupId: cancelled.id, status: "لغوشده" });
+    const done = (await rpc("create_followup", { title: "کار انجام‌شده", projectId, sharedWithClient: true })).json;
+    await rpc("update_followup", { followupId: done.id, status: "انجام‌شده" });
+    const held = (await rpc("create_followup", { title: "کار معلق", projectId, sharedWithClient: true, ownerSide: "client" })).json;
+    await rpc("update_followup", { followupId: held.id, status: "معلق" });
+    const report = await portal.buildReport(companyId, { kind: "all" });
+    expect(report.completedTasks.map(x => x.id)).toEqual([done.id]);
+    expect(report.clientTasksOpen).toHaveLength(0);
+  });
 });
 
 describe("delete_time_entry", () => {

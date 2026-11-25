@@ -5,7 +5,7 @@ import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES } from "@/lib/constants";
+import { ACTIVITY_KINDS, FILE_CATEGORIES, isTaskClosed, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES } from "@/lib/constants";
 export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES };
 
 export class CrmError extends Error {}
@@ -309,9 +309,9 @@ async function followupValues(input: Input, partial: boolean, selfId?: number) {
   if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
   const snooze = snoozeUntil(input);
   if (snooze !== undefined) v.snoozedUntil = snooze;
-  // status and isDone are one thing: finishing clears the snooze.
+  // status and isDone are one thing: closing (done or cancelled) clears the snooze.
   const status = has(input, "status") ? oneOf(TASK_STATUSES, input.status, "باز") : has(input, "isDone") ? (input.isDone ? "انجام‌شده" : "باز") : undefined;
-  if (status) { v.status = status; v.isDone = status === "انجام‌شده"; v.doneByClientUserId = null; v.completedAt = v.isDone ? new Date() : null; if (v.isDone) v.snoozedUntil = null; }
+  if (status) { v.status = status; v.isDone = isTaskClosed(status); v.doneByClientUserId = null; v.completedAt = v.isDone ? new Date() : null; if (v.isDone) v.snoozedUntil = null; }
   return v;
 }
 export async function createFollowup(input: Input) {

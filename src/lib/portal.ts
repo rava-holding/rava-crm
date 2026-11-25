@@ -5,6 +5,7 @@ import { activities, clientUsers, companies, followups, loginTokens, projects, r
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
 import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
 import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
+import { TASK_CANCELLED, TASK_ON_HOLD } from "@/lib/constants";
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
 
@@ -264,7 +265,7 @@ async function sharedTasks(companyId: number) {
     .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true), isNull(followups.deletedAt), isNull(projects.deletedAt)))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   // Only the fields a client may see.
-  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
+  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, status: r.task.status, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
 }
 
 /** Everything a client may see for a company. Never returns notes, contacts, amounts or non-shared tasks. */
@@ -376,7 +377,7 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
   const summary = await getTimeSummary(companyId, jalaliMonth(period.end));
   const tasks = await sharedTasks(companyId);
   const horizon = kind === "week" ? weekRange(new Date(new Date(period.end + "T12:00:00").getTime() + 4 * 86_400_000).toISOString().slice(0, 10)).end : "9999";
-  const completedTasks = tasks.filter(t => t.isDone && (t.completedAt ? (dateToISO(t.completedAt) >= period.start && dateToISO(t.completedAt) <= period.end) : kind === "all"));
+  const completedTasks = tasks.filter(t => t.isDone && t.status !== TASK_CANCELLED && (t.completedAt ? (dateToISO(t.completedAt) >= period.start && dateToISO(t.completedAt) <= period.end) : kind === "all"));
   const approvals = await Promise.all(byMonth.map(async m => ({ month: m.month, label: m.label, minutes: m.minutes, approval: await approvalFor(companyId, m.month, m.minutes) })));
   const [lastSent] = await db.select().from(reportEmails).where(and(eq(reportEmails.companyId, companyId), eq(reportEmails.weekStart, period.start), eq(reportEmails.weekEnd, period.end))).orderBy(desc(reportEmails.sentAt)).limit(1);
 
@@ -386,8 +387,8 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
     tag, entries, totalMinutes, byPerson: group(entries, e => e.person), byTag: groupByTag(entries), byTagAll: groupByTagAll(entries), tagGroups: buildTagGroups(entries), sectionBy, sections, projects: projectsWork, byMonth, approvals,
     activities: { available, included },
     completedTasks,
-    clientTasksOpen: tasks.filter(t => t.ownerSide === "client" && !t.isDone),
-    teamTasksNext: tasks.filter(t => t.ownerSide === "team" && !t.isDone && (!t.dueDate || t.dueDate <= horizon)),
+    clientTasksOpen: tasks.filter(t => t.ownerSide === "client" && !t.isDone && t.status !== TASK_ON_HOLD),
+    teamTasksNext: tasks.filter(t => t.ownerSide === "team" && !t.isDone && t.status !== TASK_ON_HOLD && (!t.dueDate || t.dueDate <= horizon)),
     month: { key: summary.month, label: summary.monthLabel, minutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, summary.month, summary.monthMinutes) },
     alreadySentAt: lastSent?.sentAt ?? null,
   };
