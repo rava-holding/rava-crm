@@ -29,6 +29,12 @@
   --color-info: var(--info);
   --color-info-bg: var(--info-bg);
   --color-info-border: var(--info-border);
+  --color-auth-bg-from: var(--auth-bg-from);
+  --color-auth-bg-via: var(--auth-bg-via);
+  --color-auth-bg-to: var(--auth-bg-to);
+  --color-auth-card: var(--auth-card);
+  --color-auth-card-border: var(--auth-card-border);
+  --color-auth-field: var(--auth-field);
   --color-khalij-50: #EEF8F5;
   --color-khalij-100: #D5EFE8;
   --color-khalij-200: #A9DED1;
@@ -69,6 +75,7 @@
   --color-product-crm: #2B5FC9;
   --color-product-talent: #6A4BC4;
   --color-product-performance: #0B6E99;
+  --color-product-learn: #A8337A;
   --font-sans: var(--font-ui);
   --font-fa: var(--font-fa);
   --font-latin: var(--font-latin);

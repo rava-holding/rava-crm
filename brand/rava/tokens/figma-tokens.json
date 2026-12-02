@@ -166,6 +166,10 @@
       "performance": {
         "value": "#0B6E99",
         "type": "color"
+      },
+      "learn": {
+        "value": "#A8337A",
+        "type": "color"
       }
     }
   },
@@ -309,6 +313,30 @@
     "info-border": {
       "value": "#BCD3F5",
       "type": "color"
+    },
+    "auth-bg-from": {
+      "value": "#F3F4F6",
+      "type": "color"
+    },
+    "auth-bg-via": {
+      "value": "#ECEEF0",
+      "type": "color"
+    },
+    "auth-bg-to": {
+      "value": "#E5E7EB",
+      "type": "color"
+    },
+    "auth-card": {
+      "value": "#FFFFFF",
+      "type": "color"
+    },
+    "auth-card-border": {
+      "value": "rgba(0, 0, 0, 0.03)",
+      "type": "color"
+    },
+    "auth-field": {
+      "value": "#FFFFFF",
+      "type": "color"
     }
   },
   "dark": {
@@ -450,6 +478,30 @@
     },
     "info-border": {
       "value": "#22406B",
+      "type": "color"
+    },
+    "auth-bg-from": {
+      "value": "#050D0C",
+      "type": "color"
+    },
+    "auth-bg-via": {
+      "value": "#081513",
+      "type": "color"
+    },
+    "auth-bg-to": {
+      "value": "#0A1D1A",
+      "type": "color"
+    },
+    "auth-card": {
+      "value": "#152A26",
+      "type": "color"
+    },
+    "auth-card-border": {
+      "value": "rgba(255, 255, 255, 0.10)",
+      "type": "color"
+    },
+    "auth-field": {
+      "value": "#0D1A17",
       "type": "color"
     }
   }

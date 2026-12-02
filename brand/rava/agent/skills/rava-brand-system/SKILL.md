@@ -15,7 +15,7 @@ description: Rava brand system (rava-holding/rava-brand) — how to consume, upd
 2. `.venv/bin/python scripts/build.py` — fails if any token pair in `tokens.json → contrast` drops below its WCAG minimum. Fix the token, don't lower the minimum.
 3. Look at the rendered PNGs (`dist/logos/*/lockup@3x.png`, `dist/app-icons/*/icon-512.png`) before committing.
 4. Bump `VERSION` (semver: shape/color change = minor; new asset = patch) + `CHANGELOG.md`, commit, tag `vX.Y.Z`.
-5. In each product: `bash <rava-brand>/scripts/sync-to-product.sh <repo> <hr|crm|talent|performance>`, then that product's apply script, then its CI.
+5. In each product: `bash <rava-brand>/scripts/sync-to-product.sh <repo> <hr|crm|talent|performance|learn>`, then that product's apply script, then its CI.
 
 ## Add a new product
 1. Add an entry to `product` in `tokens.json`: `name` («Rava X»), `fa` (Persian service name, no «راوا»), `color` (white on it must be ≥ 4.5:1 — the build checks), `glyph`.

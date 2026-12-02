@@ -36,6 +36,12 @@
     --info: #8DB8F5;
     --info-bg: #13243F;
     --info-border: #22406B;
+    --auth-bg-from: #050D0C;
+    --auth-bg-via: #081513;
+    --auth-bg-to: #0A1D1A;
+    --auth-card: #152A26;
+    --auth-card-border: rgba(255, 255, 255, 0.10);
+    --auth-field: #0D1A17;
     color-scheme: dark;
   }
 }

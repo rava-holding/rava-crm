@@ -1,4 +1,4 @@
-/* Rava logo motion v0.1.1 — generated. فقط ease-out؛ با prefers-reduced-motion ثابت می‌شود. */
+/* Rava logo motion v0.6.2 — generated. فقط ease-out؛ با prefers-reduced-motion ثابت می‌شود. */
 :root { --ease-brand: cubic-bezier(0.22, 1, 0.36, 1); }
 
 /* ورود (اسپلش): ظرف ← تراش ر ← نشستن نقطه با موج. کلاس .rava-entry روی خود svg */
