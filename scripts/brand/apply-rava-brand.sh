@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # برند راوا را از ریپوی rava-brand به Rava CRM می‌آورد.
 #
-#   bash scripts/brand/apply-rava-brand.sh [path-to-rava-brand]   # پیش‌فرض: ../../rava-brand
+#   bash scripts/brand/apply-rava-brand.sh [path-to-rava-brand]   # پیش‌فرض: RAVA_BRAND_DIR یا ../../marketing/rava-brand
 #
 # ۱) sync-to-product.sh نسخهٔ پین‌شده را در brand/rava/ می‌گذارد (+ brand.lock).
 # ۲) این اسکریپت فایل‌ها را جایی می‌گذارد که اپ سرو می‌کند. فایل‌های مقصد را دستی ویرایش نکن.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-BRAND_REPO="${1:-$ROOT/../../rava-brand}"
+BRAND_REPO="${1:-${RAVA_BRAND_DIR:-$ROOT/../../marketing/rava-brand}}"
 [ -f "$BRAND_REPO/scripts/sync-to-product.sh" ] || { echo "rava-brand not found at $BRAND_REPO" >&2; exit 1; }
 
 bash "$BRAND_REPO/scripts/sync-to-product.sh" "$ROOT" crm brand/rava

@@ -18,7 +18,7 @@ Whenever a new feature, entity, field or capability is added to the web app, add
 
 ## Brand (Rava family)
 - Product is **Rava CRM** (Latin only inside logo/wordmark/title); Persian user copy says «مدیریت فروش» + the client org name, never «راوا».
-- Brand files come from `/Users/omid/My-Business/rava-brand`: run `bash scripts/brand/apply-rava-brand.sh` to refresh `brand/rava/`, `public/brand/`, `src/app/icon.svg`. **Never edit those by hand**; change the brand repo, rebuild, re-sync.
+- Brand files come from the `rava-brand` repo (set `RAVA_BRAND_DIR` or default sibling `../../marketing/rava-brand`): run `bash scripts/brand/apply-rava-brand.sh` to refresh `brand/rava/`, `public/brand/`, `src/app/icon.svg`. **Never edit those by hand**; change the brand repo, rebuild, re-sync.
 - Colors only through tokens (`var(--brand-primary)`, `--brand-soft`, `--chart-1…`, `--success`…). No raw hex in components; server-side strings (email, PDF, SVG charts) read `C` from `src/lib/brand.ts` (from `tokens.json`). Coral is only for tiny "human" dots; success = `success` token + check icon, never the brand green.
 - Loader = `<Loader />` (rava-inline), no generic spinners. No native `title=`: use `data-tip` (tooltip). Rules: `.claude/rules/rava-visual-identity.mdc`.
 - MCP server/command name is `rava-crm` (`/rava-crm`); infra names `/opt/crm` and `crm.service` are unchanged. The public domain is `https://crm.hrcore.ir`.
