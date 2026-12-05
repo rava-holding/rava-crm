@@ -264,18 +264,37 @@ async function sharedTasks(companyId: number) {
     .innerJoin(projects, eq(followups.projectId, projects.id))
     .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true), isNull(followups.deletedAt), isNull(projects.deletedAt)))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
-  // Only the fields a client may see.
-  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, status: r.task.status, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.assignee, projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
+  // Only the fields a client may see; execution team assignees are strictly internal.
+  return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, status: r.task.status, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.ownerSide === "client" ? r.task.assignee : "", projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
 }
 
-/** Everything a client may see for a company. Never returns notes, contacts, amounts or non-shared tasks. */
+/** Everything a client may see for a company. Never returns team member identities, notes, contacts, amounts or non-shared tasks. */
 export async function getClientReport(email: string, companyId: number, month?: string) {
   const user = await clientUser(email, companyId);
   const summary = await getTimeSummary(companyId, month);
   const entries = (await listTimeEntries({ companyId, month: summary.month }))
-    .map(e => ({ id: e.id, workDate: e.workDate, person: e.person, projectName: e.projectName, minutes: e.minutes, description: e.description, tags: e.tags }));
+    .map(e => ({ id: e.id, workDate: e.workDate, projectName: e.projectName, minutes: e.minutes, description: e.description, tags: e.tags }));
   const [tasks, comments, approval] = await Promise.all([sharedTasks(companyId), listReportComments(companyId, summary.month), approvalFor(companyId, summary.month, summary.monthMinutes)]);
-  return { viewer: { name: user.name, email: user.email }, ...summary, entries, tasks, comments: comments.map(c => ({ id: c.id, month: c.month, entryId: c.entryId, taskId: c.taskId, authorKind: c.authorKind, authorName: c.authorName, body: c.body, createdAt: c.createdAt })), approval };
+  return {
+    viewer: { name: user.name, email: user.email },
+    company: summary.company,
+    month: summary.month,
+    monthLabel: summary.monthLabel,
+    totalMinutes: summary.totalMinutes,
+    monthMinutes: summary.monthMinutes,
+    capMinutes: summary.capMinutes,
+    overCap: summary.overCap,
+    tag: summary.tag,
+    tagMinutes: summary.tagMinutes,
+    byProject: summary.byProject,
+    byTag: summary.byTag,
+    tagGroups: summary.tagGroups,
+    months: summary.months,
+    entries,
+    tasks,
+    comments: comments.map(c => ({ id: c.id, month: c.month, entryId: c.entryId, taskId: c.taskId, authorKind: c.authorKind, authorName: c.authorKind === "owner" ? OWNER_NAME : c.authorName, body: c.body, createdAt: c.createdAt })),
+    approval,
+  };
 }
 
 export async function approveMonth(email: string, companyId: number, month: string) {
@@ -312,9 +331,9 @@ export async function addClientComment(email: string, companyId: number, c: Comm
   const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, companyId));
   return { ...row, companyName: company?.name ?? "" };
 }
-export async function addOwnerComment(companyId: number, c: CommentInput & { authorName?: string }) {
+export async function addOwnerComment(companyId: number, c: CommentInput) {
   await one(db.select({ id: companies.id }).from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
-  return insertComment(companyId, c, { kind: "owner", name: text(c.authorName) || OWNER_NAME });
+  return insertComment(companyId, c, { kind: "owner", name: OWNER_NAME });
 }
 
 /** A client ticks off (or reopens) a task that is theirs and shared with them. */
@@ -395,6 +414,36 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
 }
 export type Report = Awaited<ReturnType<typeof buildReport>>;
 export type WeeklyReport = Report;
+export type ClientTimeEntry = Omit<Entry, "person" | "createdAt" | "updatedAt" | "deletedAt">;
+export type ClientReportSection = { name: string; minutes: number; isOther: boolean; entries: ClientTimeEntry[] };
+export type ClientReport = Omit<Report, "byPerson" | "byTagAll" | "entries" | "sections"> & {
+  entries: ClientTimeEntry[];
+  sections: ClientReportSection[] | null;
+};
+
+function stripEntryPerson(e: Entry | ClientTimeEntry): ClientTimeEntry {
+  return { id: e.id, projectId: e.projectId, workDate: e.workDate, minutes: e.minutes, description: e.description, tags: e.tags, projectName: e.projectName, companyId: e.companyId, companyName: e.companyName };
+}
+
+/** Strips all Rava execution team member identities (person, byPerson, internal task assignees) before any client-facing output. */
+export function toClientReport(r: Report | ClientReport): ClientReport {
+  const raw = r as Report & { byPerson?: unknown; byTagAll?: unknown };
+  const { byPerson: _bp, byTagAll: _bta, ...rest } = raw;
+  void _bp;
+  void _bta;
+  return {
+    ...rest,
+    entries: r.entries.map(stripEntryPerson),
+    sections: r.sections ? r.sections.map(s => ({ name: s.name, minutes: s.minutes, isOther: s.isOther, entries: s.entries.map(stripEntryPerson) })) : null,
+    completedTasks: r.completedTasks.map(t => ({ ...t, assignee: t.ownerSide === "client" ? t.assignee : "" })),
+    teamTasksNext: r.teamTasksNext.map(t => ({ ...t, assignee: t.ownerSide === "client" ? t.assignee : "" })),
+  };
+}
+
+export async function buildClientReport(companyId: number, opts: ReportOptions = {}): Promise<ClientReport> {
+  return toClientReport(await buildReport(companyId, opts));
+}
+
 export const buildWeeklyReport = (companyId: number, weekStart?: string) => buildReport(companyId, { kind: "week", anchor: weekStart });
 
 export async function recordReportEmail(companyId: number, week: { start: string; end: string }, recipients: string[], totalMinutes: number, note: string) {

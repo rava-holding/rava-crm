@@ -1,6 +1,6 @@
 import { RTL, appUrl, box, button, esc, layout, mailConfigured, ownerEmail, sendMail, type Attachment } from "@/lib/email";
 import { C } from "@/lib/brand";
-import { OWNER_NAME, buildReport, listClientUsers, recordReportEmail, type Report, type ReportOptions } from "@/lib/portal";
+import { OWNER_NAME, buildClientReport, listClientUsers, recordReportEmail, toClientReport, type ClientReport, type Report, type ReportOptions } from "@/lib/portal";
 import { CrmError } from "@/lib/crm";
 import { formatDate, formatHours, relativeLabel } from "@/lib/dates";
 import { noteExcerpt } from "@/lib/markdown";
@@ -8,18 +8,17 @@ import { renderReportPdf } from "@/lib/pdf";
 
 // Report emails for any period (week, month, season, whole engagement, custom): summary in the email, details in the PDF.
 
-export const reportTitle = (r: Report) => `${r.period.title} — ${r.period.label}`;
+export const reportTitle = (r: ClientReport | Report) => `${r.period.title} — ${r.period.label}`;
 // ASCII-only attachment names survive Exchange/OWA filename encoding and RTL display.
-export const reportAttachmentFilename = (r: Pick<Report, "company" | "period">) =>
+export const reportAttachmentFilename = (r: Pick<ClientReport | Report, "company" | "period">) =>
   `Rava-CRM-${r.period.kind}-report-company-${r.company.id}-${r.period.start}-to-${r.period.end}.pdf`;
-const hasHours = (r: Report) => r.totalMinutes > 0;
+const hasHours = (r: ClientReport | Report) => r.totalMinutes > 0;
 
 /** Plain-text summary, auto-generated from the period's hours, completed tasks and the chosen activities. */
-export function reportSummaryText(r: Report) {
+export function reportSummaryText(r: ClientReport | Report) {
   const lines: string[] = [];
   if (hasHours(r)) {
     lines.push(`در این بازه مجموعاً ${formatHours(r.totalMinutes)} ساعت کار انجام شد.`);
-    if (r.byPerson.length > 1) lines.push(`سهم هر نفر: ${r.byPerson.map(p => `${p.name} ${formatHours(p.minutes)}`).join("، ")}`);
     if (r.byTag.length) lines.push(`به تفکیک برچسب: ${r.byTag.map(t => `${t.name} ${formatHours(t.minutes)}`).join("، ")}`);
     for (const g of r.tagGroups) lines.push(`به تفکیک ${g.group}: ${[...g.rows.map(t => `${t.name} ${formatHours(t.minutes)}`), ...(g.missingMinutes ? [`بدون ${g.group} ${formatHours(g.missingMinutes)}`] : [])].join("، ")}`);
     for (const p of r.projects) {
@@ -34,11 +33,12 @@ export function reportSummaryText(r: Report) {
 }
 export const weeklySummaryText = reportSummaryText;
 
-export function reportHtml(r: Report, note: string, summary: string, { pdf = true }: { pdf?: boolean } = {}) {
+export function reportHtml(input: ClientReport | Report, note: string, summary: string, { pdf = true }: { pdf?: boolean } = {}) {
+  const r = toClientReport(input);
   const link = `${appUrl()}/client/${r.company.id}`;
   const cap = r.month.capMinutes ? `<p style="margin:0 0 6px">ساعت ${esc(r.month.label)}: <b>${formatHours(r.month.minutes)}</b> از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap && !r.company.approvalNotRequired ? ` — <b style="color:${C.danger}">از سقف گذشته و نیازمند تایید شماست</b>` : ""}</p>` : "";
   const hours = hasHours(r) ? `<p style="font-size:16px;margin:12px 0 6px">مجموع ساعت: <b>${formatHours(r.totalMinutes)}</b></p>
-${r.byPerson.length > 1 ? `<p style="margin:6px 0">${r.byPerson.map(p => `${esc(p.name)}: ${formatHours(p.minutes)}`).join(" · ")}</p>` : ""}${r.byTag.length ? `<p style="margin:6px 0">به تفکیک برچسب: ${r.byTag.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`).join(" · ")}</p>` : ""}${r.tagGroups.map(g => `<p style="margin:6px 0;${RTL}" dir="rtl">به تفکیک ${esc(g.group)}: ${[...g.rows.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`), ...(g.missingMinutes ? [`بدون ${esc(g.group)}: ${formatHours(g.missingMinutes)}`] : [])].join(" · ")}</p>`).join("")}${cap}
+${r.byTag.length ? `<p style="margin:6px 0">به تفکیک برچسب: ${r.byTag.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`).join(" · ")}</p>` : ""}${r.tagGroups.map(g => `<p style="margin:6px 0;${RTL}" dir="rtl">به تفکیک ${esc(g.group)}: ${[...g.rows.map(t => `<b>${esc(t.name)}</b>: ${formatHours(t.minutes)}`), ...(g.missingMinutes ? [`بدون ${esc(g.group)}: ${formatHours(g.missingMinutes)}`] : [])].join(" · ")}</p>`).join("")}${cap}
 ${r.byMonth.length > 1 ? `<p style="margin:6px 0;color:${C["text-muted"]}">${r.byMonth.map(m => `${esc(m.label)}: ${formatHours(m.minutes)}`).join(" · ")}</p>` : ""}
 ${pdf
   ? `<ul style="margin:10px 0 0;padding:0 20px 0 0;${RTL}">${r.projects.map(p => `<li style="margin:4px 0;${RTL}"><b>${esc(p.name)}</b>: ${formatHours(p.minutes)} ساعت</li>`).join("")}</ul>`
@@ -63,7 +63,7 @@ export type SendOptions = ReportOptions & { companyId: number; note?: string; to
 
 export async function sendReport(opts: SendOptions) {
   if (!mailConfigured()) throw new CrmError("ارسال ایمیل پیکربندی نشده است.");
-  const report = await buildReport(opts.companyId, opts);
+  const report = await buildClientReport(opts.companyId, opts);
   // Review copy: goes ONLY to the owner, never to a client, and is not recorded as "sent to the client".
   const review = !!opts.onlyToOwner;
   if (review && !ownerEmail()) throw new CrmError("ایمیل صاحب‌حساب (OWNER_EMAIL) تنظیم نشده است.");
@@ -85,7 +85,9 @@ export async function sendReport(opts: SendOptions) {
   await sendMail({
     to, cc: cc.length ? cc : undefined, bcc: !review && opts.copyToOwner !== false && ownerEmail() ? ownerEmail() : undefined,
     subject: `${review ? "[نسخه‌ی بررسی] " : ""}${report.period.title} ${report.company.name} — ${report.period.label}`,
-    html: reportHtml(report, note, summary, { pdf }), attachments,
+    html: reportHtml(report, note, summary, { pdf }),
+    text: [note, `${report.period.title} ${report.company.name} — ${report.period.label}`, summary, `${appUrl()}/client/${report.company.id}`, `با تشکر، ${OWNER_NAME}`].filter(Boolean).join("\n\n"),
+    attachments,
   });
   if (!review) await recordReportEmail(opts.companyId, report.week, [to, ...cc.map(e => `cc: ${e}`)], report.totalMinutes, note);
   return { to, cc, recipients: [to, ...cc], reviewOnly: review, pdf, period: { kind: report.period.kind, label: report.period.label, start: report.period.start, end: report.period.end }, totalMinutes: report.totalMinutes, activitiesIncluded: report.activities.included.length };

@@ -42,7 +42,7 @@ export function CompanyReportsPage({ companyId, onSend }: { companyId: number; o
 
   useEffect(() => {
     let live = true;
-    fetch(`/api/report?${query}`, { cache: "no-store" }).then(async res => {
+    fetch(`/api/report?${query}&internal=1`, { cache: "no-store" }).then(async res => {
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "خطا در دریافت گزارش");
       if (live) { setReport(json); setError(""); }

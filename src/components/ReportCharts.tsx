@@ -61,11 +61,16 @@ export function TimelineChart({ bins }: { bins: Bin[] }) {
 export function DonutChart({ items }: { items: Group[] }) {
   const total = items.reduce((a, i) => a + i.minutes, 0) || 1;
   const r = 52, sw = 20, C = 2 * Math.PI * r;
-  let offset = 0;
+  const segments = items.reduce<{ name: string; len: number; offset: number; color: string }[]>((acc, it, i) => {
+    const len = (it.minutes / total) * C;
+    const prev = acc.at(-1);
+    acc.push({ name: it.name, len, offset: prev ? prev.offset + prev.len : 0, color: SERIES[i % SERIES.length] });
+    return acc;
+  }, []);
   return <div className="rc-donut">
     <svg viewBox="0 0 140 140" className="rc-donut-svg" role="img">
       <circle cx="70" cy="70" r={r} fill="none" className="rc-track" strokeWidth={sw} />
-      {items.map((it, i) => { const len = (it.minutes / total) * C; const seg = <circle key={it.name} cx="70" cy="70" r={r} fill="none" stroke={SERIES[i % SERIES.length]} strokeWidth={sw} strokeDasharray={`${len} ${C - len}`} strokeDashoffset={-offset} transform="rotate(-90 70 70)" />; offset += len; return seg; })}
+      {segments.map(seg => <circle key={seg.name} cx="70" cy="70" r={r} fill="none" stroke={seg.color} strokeWidth={sw} strokeDasharray={`${seg.len} ${C - seg.len}`} strokeDashoffset={-seg.offset} transform="rotate(-90 70 70)" />)}
       <text x="70" y="70" textAnchor="middle" className="rc-donut-num">{formatHours(total)}</text>
       <text x="70" y="88" textAnchor="middle" className="rc-axis">ساعت</text>
     </svg>

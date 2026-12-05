@@ -529,6 +529,7 @@ a { text-decoration: none; color: inherit; }
 .cp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--brand-coral); }
 .cp-month-row { max-width: 240px; }
 .cp-stats { margin-bottom: 0; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cp-shell .cp-stats { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); }
 .cp-stats .stat-card { min-height: 130px; }
 .cp-cap { margin: 10px 0 4px; }
 .cp-list-card { display: grid; align-content: start; gap: 4px; }
@@ -549,6 +550,8 @@ a { text-decoration: none; color: inherit; }
 .cp-table td { padding: 11px 10px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }
 .cp-num { font-variant-numeric: tabular-nums; font-weight: 700; white-space: nowrap; }
 .cp-desc { color: var(--text-2); line-height: 1.9; min-width: 220px; }
+.cp-entries-table td:nth-child(1), .cp-entries-table td:nth-child(2), .cp-entries-table td:last-child { white-space: nowrap; }
+.cp-entries-table .cp-desc { width: 100%; }
 .cp-thread-row td { background: var(--surface-2); }
 .cp-count { font-size: 10px; margin-right: 2px; color: var(--primary); }
 .cp-thread { display: grid; gap: 8px; }

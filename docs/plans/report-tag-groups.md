@@ -8,7 +8,7 @@
 ## وضعیت فعلی (بررسی‌شده در کد)
 
 - PDF با وزیرمتن و Chrome از قبل هست: `src/lib/pdf.ts` (`reportPdfHtml`, `renderPdf`)، مسیر `GET /api/report?...&pdf=1`، دکمهٔ «پیش‌نمایش PDF» در `src/components/ReportModal.tsx`.
-- گزارش هر بازه: `buildReport` در `src/lib/portal.ts`. شامل جمع کل، `byPerson`، `projects`، `byMonth`، `byTag` (`groupByTag`)، activityهای انتخاب‌شده و تسک‌ها.
+- گزارش هر بازه: `buildReport` (داخلی) و `buildClientReport` (مشتری) در `src/lib/portal.ts`. شامل جمع کل، `projects`، `byMonth`، `byTag` (`groupByTag`)، activityهای انتخاب‌شده و تسک‌ها. (**یادداشت محرمانگی P0:** فیلد `byPerson` و `person` صرفاً برای نمای مدیریتی داخلی است و مطابق `docs/client-report-privacy.md` از همه خروجی‌های مشتری، PDF، ایمیل و پورتال حذف می‌شود.)
 - برچسب‌ها: `time_entries.tags text[]`، حداکثر ۵ تا. هیچ ساختاری ندارند و همه در یک جدول «به تفکیک برچسب» قاطی می‌شوند.
 - جدول جزئیات در PDF یک جدول واحد به‌ترتیب تاریخ است.
 

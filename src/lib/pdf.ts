@@ -4,11 +4,11 @@ import { esc } from "@/lib/email";
 import { VAZIRMATN_WOFF2_BASE64 } from "@/lib/font-data";
 import { formatDate, formatHours, relativeLabel } from "@/lib/dates";
 import { noteToHtml } from "@/lib/markdown";
-import { donutChart, hbarChart, timeBins, timelineChart } from "@/lib/charts";
+import { hbarChart, timeBins, timelineChart } from "@/lib/charts";
 import { BRAND, C } from "@/lib/brand";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { WeeklyReport } from "@/lib/portal";
+import { toClientReport, type ClientReport, type WeeklyReport } from "@/lib/portal";
 import { isSectionTag } from "@/lib/tags";
 
 // Brand mark inlined into the PDF header (file is synced from rava-brand into public/brand).
@@ -20,29 +20,28 @@ const MARK = (() => { try { return `data:image/svg+xml;base64,${readFileSync(joi
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const chromePath = () => process.env.CHROME_PATH || (existsSync(MAC_CHROME) ? MAC_CHROME : "");
 
-export function reportPdfHtml(r: WeeklyReport) {
+export function reportPdfHtml(input: ClientReport | WeeklyReport) {
+  const r = toClientReport(input);
   const rows = [...r.entries].sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id - b.id);
   const cap = r.month.capMinutes ? `<div class="chip ${r.month.overCap ? "bad" : ""}">ساعت ${esc(r.month.label)}: ${formatHours(r.month.minutes)} از سقف ${formatHours(r.month.capMinutes)}${r.month.overCap && !r.company.approvalNotRequired ? " — نیازمند تایید" : ""}</div>` : "";
   const hours = r.totalMinutes > 0;
   const tb = timeBins(r.entries, r.period.start, r.period.end);
   const unitTitle = { day: "ساعت در هر روز", week: "ساعت در هر هفته", month: "ساعت در هر ماه" }[tb.unit];
-  const charts = hours ? `<h2>نمودارها</h2><div class="chart">${timelineChart(tb.bins, unitTitle)}</div>
-<div class="grid">${r.byPerson.length ? `<div class="chart">${donutChart(r.byPerson, "سهم هر نفر")}</div>` : ""}<div class="chart">${hbarChart(r.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه")}</div></div>` : "";
+  const charts = hours ? `<h2>نمودارها</h2><div class="chart">${timelineChart(tb.bins, unitTitle)}</div>${r.projects.length > 1 ? `\n<div class="chart" style="margin-top:12px">${hbarChart(r.projects.map(p => ({ name: p.name, minutes: p.minutes })), "سهم هر پروژه", 680)}</div>` : ""}` : "";
   const months = r.byMonth.length > 1 && !r.company.approvalNotRequired ? `<h2>به تفکیک ماه</h2><table><thead><tr><th>ماه</th><th class="n">ساعت</th><th>وضعیت تایید</th></tr></thead><tbody>${r.approvals.map(m => `<tr><td>${esc(m.label)}</td><td class="n">${formatHours(m.minutes)}</td><td>${m.approval ? (m.approval.changedSince ? "پس از تایید تغییر کرده" : `تایید شده توسط ${esc(m.approval.by)}`) : "تایید نشده"}</td></tr>`).join("")}</tbody></table>` : "";
   const overlapNote = '<p class="muted" style="margin:4px 0 0">ورودی دارای چند مقدار، زیر هر مقدار شمرده می‌شود.</p>';
   const groupTables = r.tagGroups.map(g => `<h2>به تفکیک ${esc(g.group)}</h2><table class="small"><thead><tr><th>${esc(g.group)}</th><th class="n">ساعت</th></tr></thead><tbody>${g.rows.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${formatHours(t.minutes)}</td></tr>`).join("")}${g.missingMinutes ? `<tr><td class="muted">بدون ${esc(g.group)}</td><td class="n">${formatHours(g.missingMinutes)}</td></tr>` : ""}</tbody></table>${g.hasOverlap ? overlapNote : ""}`).join("");
   const tagTable = r.byTag.length ? `<h2>به تفکیک برچسب</h2><table class="small"><thead><tr><th>برچسب</th><th class="n">ساعت</th></tr></thead><tbody>${r.byTag.map(t => `<tr><td>${esc(t.name)}</td><td class="n">${formatHours(t.minutes)}</td></tr>`).join("")}</tbody></table>${r.byTag.length > 1 && r.entries.some(e => e.tags.length > 1) ? '<p class="muted" style="margin:4px 0 0">ورودی دارای چند برچسب، زیر هر برچسب شمرده می‌شود.</p>' : ""}` : "";
   // Summary cards: total + up to three projects (max four cards).
   const cards = hours ? `<div class="cards"><div class="card"><div class="muted">مجموع ساعت</div><b>${formatHours(r.totalMinutes)}</b></div>${r.projects.slice(0, 3).map(p => `<div class="card"><div class="muted">${esc(p.name)}</div><b>${formatHours(p.minutes)}</b></div>`).join("")}</div>` : "";
-  // The person column is only useful when more than one person logged time.
-  const multi = new Set(r.entries.map(e => e.person)).size > 1;
-  const th = `<colgroup><col style="width:12%">${multi ? '<col style="width:9%">' : ""}<col style="width:17%"><col style="width:8%"><col></colgroup><thead><tr><th>تاریخ</th>${multi ? "<th>نفر</th>" : ""}<th>پروژه</th><th class="n">ساعت</th><th>شرح کار</th></tr></thead>`;
-  const rowHtml = (e: (typeof rows)[number]) => `<tr><td class="nw">${formatDate(e.workDate)}</td>${multi ? `<td class="nw">${esc(e.person)}</td>` : ""}<td>${esc(e.projectName)}</td><td class="n">${formatHours(e.minutes)}</td><td>${esc(e.description || "—")}${e.tags.filter(t => !isSectionTag(t, r.sectionBy)).map(t => ` <span class="tag">${esc(t)}</span>`).join("")}</td></tr>`;
+  // Client PDFs never include the internal team-member column, giving 62% width to work descriptions.
+  const th = '<colgroup><col style="width:12%"><col style="width:18%"><col style="width:8%"><col></colgroup><thead><tr><th>تاریخ</th><th>پروژه</th><th class="n">ساعت</th><th>شرح کار</th></tr></thead>';
+  const rowHtml = (e: (typeof rows)[number]) => `<tr><td class="nw">${formatDate(e.workDate)}</td><td>${esc(e.projectName)}</td><td class="n">${formatHours(e.minutes)}</td><td>${esc(e.description || "—")}${e.tags.filter(t => !isSectionTag(t, r.sectionBy)).map(t => ` <span class="tag">${esc(t)}</span>`).join("")}</td></tr>`;
   const details = !rows.length ? "" : r.sections?.length
-    ? r.sections.map(sec => `<h2>${esc(sec.name)} <span class="muted">— ${formatHours(sec.minutes)} ساعت</span></h2><table class="det">${th}<tbody>${[...sec.entries].sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id - b.id).map(rowHtml).join("")}<tr class="sum"><td colspan="${multi ? 3 : 2}">جمع</td><td class="n">${formatHours(sec.minutes)}</td><td></td></tr></tbody></table>`).join("")
+    ? r.sections.map(sec => `<h2>${esc(sec.name)} <span class="muted">— ${formatHours(sec.minutes)} ساعت</span></h2><table class="det">${th}<tbody>${[...sec.entries].sort((a, b) => a.workDate.localeCompare(b.workDate) || a.id - b.id).map(rowHtml).join("")}<tr class="sum"><td colspan="2">جمع</td><td class="n">${formatHours(sec.minutes)}</td><td></td></tr></tbody></table>`).join("")
     : `<h2>جزئیات ورودی‌های ساعت</h2><table class="det">${th}<tbody>${rows.map(rowHtml).join("")}</tbody></table>`;
   const acts = r.activities.included.length ? `<h2>گزارش فعالیت‌ها</h2>${r.activities.included.map(a => `<div class="act"><div class="act-h"><b>${esc(a.title)}</b><span>${esc(a.projectName)} · ${formatDate(a.date, true)}</span></div>${noteToHtml(a.content)}</div>`).join("")}` : "";
-  const done = r.completedTasks.length ? `<h2>کارهای انجام‌شده</h2><ul class="plain">${r.completedTasks.map(t => `<li>${esc(t.title)}${t.assignee ? ` <span class="muted">— ${esc(t.assignee)}</span>` : ""}</li>`).join("")}</ul>` : "";
+  const done = r.completedTasks.length ? `<h2>کارهای انجام‌شده</h2><ul class="plain">${r.completedTasks.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
   const waiting = r.clientTasksOpen.length ? `<h2>کارهای منتظر کارفرما</h2><ul class="plain">${r.clientTasksOpen.map(t => `<li>${esc(t.title)}${t.dueDate ? ` <span class="muted">— ${esc(relativeLabel(t.dueDate))}</span>` : ""}</li>`).join("")}</ul>` : "";
   const next = r.teamTasksNext.length ? `<h2>کارهای پیش‌رو از سمت ما</h2><ul class="plain">${r.teamTasksNext.map(t => `<li>${esc(t.title)}</li>`).join("")}</ul>` : "";
   return `<!doctype html><html lang="fa" dir="rtl"><head><meta charset="utf-8"><style>
@@ -94,4 +93,4 @@ export function renderPdf(html: string): Promise<Buffer> {
   return job;
 }
 
-export const renderReportPdf = (r: WeeklyReport) => renderPdf(reportPdfHtml(r));
+export const renderReportPdf = (r: ClientReport | WeeklyReport) => renderPdf(reportPdfHtml(r));

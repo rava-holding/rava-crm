@@ -68,8 +68,8 @@ export function donutChart(items: { name: string; minutes: number }[], title: st
 }
 
 /** Horizontal bars (one per name), longest on top. */
-export function hbarChart(items: { name: string; minutes: number }[], title: string) {
-  const W = 330, rowH = 28, H = 30 + items.length * rowH, labelW = 120, max = Math.max(...items.map(i => i.minutes), 1);
-  const rows = items.map((it, i) => { const y = 34 + i * rowH, w = ((W - labelW - 54) * it.minutes) / max; return `${text(W - 6, y + 11, it.name.length > 22 ? `${it.name.slice(0, 21)}…` : it.name, { anchor: "end", size: 10.5, fill: INK })}<rect x="${W - labelW - w}" y="${y}" width="${Math.max(w, 2)}" height="14" rx="3" fill="${PALETTE[i % PALETTE.length]}"/>${text(W - labelW - w - 5, y + 11, formatHours(it.minutes), { anchor: "end", size: 10, fill: INK, weight: 700 })}`; }).join("");
+export function hbarChart(items: { name: string; minutes: number }[], title: string, width = 330) {
+  const W = width, rowH = 28, H = 30 + items.length * rowH, labelW = width > 400 ? 180 : 120, maxChars = width > 400 ? 34 : 22, max = Math.max(...items.map(i => i.minutes), 1);
+  const rows = items.map((it, i) => { const y = 34 + i * rowH, w = ((W - labelW - 54) * it.minutes) / max; return `${text(W - 6, y + 11, it.name.length > maxChars ? `${it.name.slice(0, maxChars - 1)}…` : it.name, { anchor: "end", size: 10.5, fill: INK })}<rect x="${W - labelW - w}" y="${y}" width="${Math.max(w, 2)}" height="14" rx="3" fill="${PALETTE[i % PALETTE.length]}"/>${text(W - labelW - w - 5, y + 11, formatHours(it.minutes), { anchor: "end", size: 10, fill: INK, weight: 700 })}`; }).join("");
   return `<svg viewBox="0 0 ${W} ${H}" width="100%" xmlns="http://www.w3.org/2000/svg" font-family="V, Tahoma, sans-serif">${text(W - 6, 14, title, { anchor: "end", size: 11, fill: INK, weight: 700 })}${rows}</svg>`;
 }

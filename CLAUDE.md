@@ -9,6 +9,12 @@ Whenever a new feature, entity, field or capability is added to the web app, add
 - Update the MCP page examples/steps (`src/components/McpSection.tsx`) when the feature changes how people use the AI.
 - Test the new tools with real JSON-RPC calls before deploying.
 
+## Client report privacy (hard business rule)
+The identity of Rava's execution team members (`time_entries.person`, `byPerson`, and `ownerSide === "team"` task `assignee`) is strictly internal company data and **must never** appear in any client-facing or client-accessible output (all period kinds: `week`, `month`, `quarter`, `all`, `custom`; all channels: PDF, email/summary, preview, client portal, client APIs, MCP `preview_report` / `preview_weekly_report`, and any future Excel/CSV/export).
+- **Enforce on the server**: client paths must use `buildClientReport()`, `toClientReport()`, `getClientReport()`, and `sharedTasks()` in `src/lib/portal.ts` (`byPerson`, `byTagAll`, `entries[].person`, and team `assignee` are stripped server-side; owner comments normalize to `OWNER_NAME`).
+- **Keep internal reporting intact**: DB tables and internal managerial views (`HoursSection`, `CompanyPortalPanel`, `CompanyReportsPage` via `GET /api/report?...&internal=1`, and MCP `get_time_summary` / `list_time_entries`) keep full per-person data.
+- **Regression tests**: keep `src/lib/__tests__/client-report-privacy.test.ts` green on every change. See `docs/client-report-privacy.md` and `AGENTS.md`.
+
 ## UI rules
 - **Never use the browser's native dropdown** (`<select>`, `<datalist>`, native `<input type="date">` pickers). Always use the project's own components: `src/components/Select.tsx` (`Select` and `ComboInput`) and `JalaliDateInput`. Native dropdowns look different in every browser, ignore the dark theme and break RTL.
 - **Header search**: `src/components/GlobalSearch.tsx` lives in the topbar (searches companies, projects, follow-ups, contacts; Persian/Arabic letter and digit normalisation; `⌘/Ctrl+K` focuses it). It takes the already-loaded `data` and an `onPick` callback, so add a new entity to its `Source` type and the `results` memo when a new searchable entity appears.
