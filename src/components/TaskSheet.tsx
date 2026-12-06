@@ -10,7 +10,7 @@ import { addDaysISO, dateToISO, daysFromToday, digits, formatDate, relativeLabel
 
 // The task sheet: the CRM home page. One row per task (follow-up), Excel-like inline editing, sub-tasks, snooze.
 
-export type SheetTask = { id: number; projectId: number | null; companyId: number | null; parentId: number | null; title: string; dueDate: string; status: string; isDone: boolean; priority: string; assignee: string; ownerSide: string; sharedWithClient: boolean; workspaceType?: string; personalCategory?: string; myDayOn?: string; snoozedUntil: string | null; createdAt: string };
+export type SheetTask = { id: number; projectId: number | null; companyId: number | null; parentId: number | null; title: string; dueDate: string; status: string; isDone: boolean; priority: string; assignee: string; ownerSide: string; sharedWithClient: boolean; workspaceType?: string; personalCategory?: string; myDayOn?: string; personalAmountRial?: number | null; personalFinanceNote?: string; recurrenceRuleId?: number | null; snoozedUntil: string | null; createdAt: string };
 type SheetProject = { id: number; name: string; companyId: number | null };
 type SheetCompany = { id: number; name: string };
 type SheetComment = { followupId: number; body: string };

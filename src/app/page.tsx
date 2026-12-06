@@ -22,7 +22,7 @@ import type { AccountingData } from "@/components/accounting-types";
 import type { ClientUser, ReportApproval, ReportComment, ReportEmail, TimeEntry } from "@/components/portal-types";
 import TaskSheet, { isSnoozed, type SheetTask } from "@/components/TaskSheet";
 import { BRAND } from "@/lib/brand";
-import { PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, TASK_STATUSES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceType } from "@/lib/constants";
+import { PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceType } from "@/lib/constants";
 import { digits, formatDate, formatToday, relativeLabel, todayISO } from "@/lib/dates";
 
 type Company = { id: number; name: string; industry: string; phone: string; email: string; website: string; address: string; notes: string; monthlyCapHours: number | null; approvalNotRequired: boolean; legalName: string; nationalId: string; economicCode: string; registrationNo: string; postalCode: string; invoicePrefix: string; createdAt: string };
@@ -32,10 +32,11 @@ type ActivityItem = { id: number; projectId: number; kind: string; title: string
 type Followup = SheetTask;
 type StoredFile = { id: number; projectId: number; name: string; mime: string; category: string; createdAt: string };
 type FollowupComment = { id: number; followupId: number; body: string; createdAt: string };
-type Data = { followupComments: FollowupComment[]; companies: Company[]; projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
+type Data = { followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; companies: Company[]; projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
 type Section = "projects" | "companies" | "followups" | "hours" | "accounting" | "contacts" | "mcp";
 type Modal = "time" | "clientUser" | "company" | "project" | "contact" | "activity" | "followup" | "file" | null;
-const empty: Data = { followupComments: [], companies: [], projects: [], contacts: [], activities: [], followups: [], files: [], timeEntries: [], clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
+type FollowupRecurrence = { id: number; templateFollowupId: number; freq: string; interval: number; byWeekday: number[]; byJalaliDay: number; until: string; lastExpandedOn: string };
+const empty: Data = { followupComments: [], followupRecurrences: [] as FollowupRecurrence[], companies: [], projects: [], contacts: [], activities: [], followups: [], files: [], timeEntries: [], clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
 const colors = PROJECT_COLORS;
 const byDue = (a: Followup, b: Followup) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
 const taskWorkspace = (t: Followup) => (t.workspaceType ?? WORKSPACE_BUSINESS) as WorkspaceType;
@@ -188,7 +189,10 @@ export default function HomePage() {
   const editCompany = (c: Company) => openModal("company", { name: c.name, industry: c.industry, phone: c.phone, email: c.email, website: c.website, address: c.address, notes: c.notes, monthlyCapHours: c.monthlyCapHours ?? "", approvalNotRequired: c.approvalNotRequired ? 1 : 0, legalName: c.legalName, nationalId: c.nationalId, economicCode: c.economicCode, registrationNo: c.registrationNo, postalCode: c.postalCode, invoicePrefix: c.invoicePrefix }, c.id);
   const editProject = (p: Project) => openModal("project", { name: p.name, companyId: p.companyId ?? "", description: p.description, status: p.status, progress: p.progress, dueDate: p.dueDate, color: p.color }, p.id);
   const editContact = (c: Contact) => openModal("contact", { name: c.name, role: c.role, companyId: c.companyId ?? "", phone: c.phone, email: c.email, projectId: c.projectId ?? "" }, c.id);
-  const editFollowup = (t: Followup) => openModal("followup", { title: t.title, workspaceType: taskWorkspace(t), projectId: t.projectId ?? "", companyId: t.companyId ?? "", parentId: t.parentId ?? "", status: t.status, dueDate: t.dueDate, priority: t.priority, ownerSide: t.ownerSide, assignee: t.assignee, sharedWithClient: t.sharedWithClient ? 1 : 0, personalCategory: t.personalCategory ?? "", myDayOn: t.myDayOn ?? "" }, t.id);
+  const editFollowup = (t: Followup) => {
+    const rec = data.followupRecurrences?.find(r => r.templateFollowupId === t.id);
+    openModal("followup", { title: t.title, workspaceType: taskWorkspace(t), projectId: t.projectId ?? "", companyId: t.companyId ?? "", parentId: t.parentId ?? "", status: t.status, dueDate: t.dueDate, priority: t.priority, ownerSide: t.ownerSide, assignee: t.assignee, sharedWithClient: t.sharedWithClient ? 1 : 0, personalCategory: t.personalCategory ?? "", myDayOn: t.myDayOn ?? "", personalAmountRial: t.personalAmountRial ?? "", personalFinanceNote: t.personalFinanceNote ?? "", recurrenceFreq: rec?.freq ?? "", recurrenceInterval: rec?.interval ?? 1, recurrenceUntil: rec?.until ?? "" }, t.id);
+  };
   const editTime = (e: TimeEntry) => openModal("time", { projectId: e.projectId, person: e.person, workDate: e.workDate, hours: String(Math.round((e.minutes / 60) * 100) / 100), description: e.description, tags: e.tags.join(",") }, e.id);
   const newTime = (projectId?: number) => openModal("time", { projectId: projectId ?? "", person: (() => { try { return localStorage.getItem("lastPerson") || ""; } catch { return ""; } })(), workDate: todayISO(), hours: "", description: "", tags: "" });
   function value(key: string) { return String(form[key] ?? ""); }
@@ -209,7 +213,28 @@ export default function HomePage() {
     if (modal === "activity") await action("activity.create", form, "به تاریخچه پروژه اضافه شد");
     if (modal === "followup") {
       const ws = value("workspaceType") || (workspace === WORKSPACE_PERSONAL ? WORKSPACE_PERSONAL : WORKSPACE_BUSINESS);
-      await action(`followup.${verb}`, { ...payload, workspaceType: ws }, editId ? "پیگیری ویرایش شد" : "پیگیری جدید اضافه شد");
+      const { recurrenceFreq, recurrenceInterval, recurrenceUntil, ...followPayload } = payload as Record<string, unknown>;
+      setBusy(true);
+      try {
+        const res = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: `followup.${verb}`, payload: { ...followPayload, workspaceType: ws, id: editId } }) });
+        const json = await res.json();
+        if (!res.ok) throw new Error(json.error || "خطا در ذخیره‌سازی");
+        if (editId && !detailTask?.recurrenceRuleId) {
+          const freq = String(recurrenceFreq ?? "");
+          const had = data.followupRecurrences?.some(r => r.templateFollowupId === editId);
+          if (freq) {
+            const r = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "followup.recurrence.set", payload: { templateFollowupId: editId, freq, interval: recurrenceInterval, until: recurrenceUntil ?? "" } }) });
+            if (!r.ok) throw new Error((await r.json()).error || "ذخیره تکرار ممکن نشد");
+          } else if (had) {
+            const r = await fetch("/api/crm", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "followup.recurrence.remove", payload: { templateFollowupId: editId } }) });
+            if (!r.ok) throw new Error((await r.json()).error || "حذف تکرار ممکن نشد");
+          }
+        }
+        await load();
+        setModal(null); setEditId(null); setToast(editId ? "پیگیری ویرایش شد" : "پیگیری جدید اضافه شد"); setError("");
+      } catch (e) { setError(e instanceof Error ? e.message : "خطا در ذخیره‌سازی"); }
+      finally { setBusy(false); }
+      return;
     }
   }
   async function upload(file: globalThis.File) {
@@ -351,7 +376,8 @@ export default function HomePage() {
         {modal === "followup" && <><label className="field"><span>عنوان {followupModalPersonal ? "کار" : "پیگیری"} <b>*</b></span><input required placeholder={followupModalPersonal ? "مثلاً وقت دکتر" : "مثلاً ارسال پیشنهاد نهایی"} value={value("title")} onChange={e => change("title", e.target.value)} /></label>
           {!followupModalPersonal && <div className="form-row"><label className="field"><span>پروژه (اختیاری)</span><Select searchable value={value("projectId")} onChange={v => change("projectId", v)} placeholder="بدون پروژه" options={[{ value: "", label: "— بدون پروژه —" }, ...data.projects.map(p => ({ value: String(p.id), label: p.name }))]} /></label><label className="field"><span>شرکت (اختیاری)</span><Select searchable value={value("companyId")} onChange={v => change("companyId", v)} placeholder="بدون شرکت" options={[{ value: "", label: "— بدون شرکت —" }, ...data.companies.map(c => ({ value: String(c.id), label: c.name }))]} /></label></div>}
           <div className="form-row"><div className="field"><span>موعد</span><JalaliDateInput value={value("dueDate")} onChange={v => change("dueDate", v)} withShortcuts /></div><label className="field"><span>اولویت</span><Select value={value("priority") || "معمولی"} onChange={v => change("priority", v)} options={strOptions([...PRIORITIES])} /></label></div>
-          {followupModalPersonal && <><label className="field"><span>دسته</span><ComboInput value={value("personalCategory")} onChange={v => change("personalCategory", v)} suggestions={[...PERSONAL_CATEGORIES]} placeholder="مثلاً خانواده" /></label><label className="weekly-check"><input type="checkbox" checked={value("myDayOn") === today} onChange={e => change("myDayOn", e.target.checked ? today : "")} />نمایش در «روز من» امروز</label></>}
+          {followupModalPersonal && <><label className="field"><span>دسته</span><ComboInput value={value("personalCategory")} onChange={v => change("personalCategory", v)} suggestions={[...PERSONAL_CATEGORIES]} placeholder="مثلاً خانواده" /></label><label className="weekly-check"><input type="checkbox" checked={value("myDayOn") === today} onChange={e => change("myDayOn", e.target.checked ? today : "")} />نمایش در «روز من» امروز</label><div className="form-row"><label className="field"><span>مبلغ (ریال، اختیاری)</span><input inputMode="numeric" dir="ltr" placeholder="مثلاً ۵۰۰۰۰۰۰" value={value("personalAmountRial")} onChange={e => change("personalAmountRial", e.target.value.replace(/[^\d]/g, ""))} /></label><label className="field"><span>یادداشت مالی</span><input placeholder="مثلاً بیمه تکمیلی" value={value("personalFinanceNote")} onChange={e => change("personalFinanceNote", e.target.value)} /></label></div></>}
+          {editId && !detailTask?.recurrenceRuleId && <details className="money-legal" open={!!value("recurrenceFreq")}><summary>تکرار خودکار</summary><label className="field"><span>نوع تکرار</span><Select value={value("recurrenceFreq")} onChange={v => change("recurrenceFreq", v)} placeholder="بدون تکرار" options={[{ value: "", label: "— بدون تکرار —" }, ...RECURRENCE_FREQS.map(f => ({ value: f, label: f === "daily" ? "روزانه" : f === "weekly" ? "هفتگی" : f === "monthly" ? "ماهانه (شمسی)" : "سالانه (شمسی)" }))]} /></label>{value("recurrenceFreq") && <div className="form-row"><label className="field"><span>هر چند بار</span><input type="number" min={1} value={value("recurrenceInterval") || "1"} onChange={e => change("recurrenceInterval", e.target.value)} /></label><div className="field"><span>پایان (اختیاری)</span><JalaliDateInput value={value("recurrenceUntil")} onChange={v => change("recurrenceUntil", v)} /></div></div>}{value("recurrenceFreq") && <p className="login-hint">نمونه‌های جدید هنگام بارگذاری تسک‌ها یا list_followups ساخته می‌شوند؛ موعد تسک الگو مبنای محاسبه است.</p>}</details>}
           <label className="field"><span>تسک والد (اختیاری)</span><Select searchable value={value("parentId")} onChange={v => change("parentId", v)} options={[{ value: "", label: "بدون تسک والد" }, ...data.followups.filter(task => {
           if (taskWorkspace(task) !== (value("workspaceType") || workspace)) return false;
           const visited = new Set<number>();

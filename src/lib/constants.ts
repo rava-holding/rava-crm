@@ -16,6 +16,8 @@ export type WorkspaceType = (typeof WORKSPACE_TYPES)[number];
 export const WORKSPACE_BUSINESS = "BUSINESS" satisfies WorkspaceType;
 export const WORKSPACE_PERSONAL = "PERSONAL" satisfies WorkspaceType;
 export const PERSONAL_CATEGORIES = ["خانواده", "سلامت", "مالی شخصی", "خانه", "یادگیری", "سفر", "متفرقه"] as const;
+export const RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
+export type RecurrenceFreq = (typeof RECURRENCE_FREQS)[number];
 export const INVOICE_KINDS = ["پیش‌فاکتور", "فاکتور"] as const;
 // پیش‌نویس can still be edited; صادرشده freezes the content (only the status changes after that).
 export const INVOICE_STATUSES = ["پیش‌نویس", "صادرشده", "پرداخت‌شده", "باطل"] as const;

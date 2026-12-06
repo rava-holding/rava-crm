@@ -13,9 +13,11 @@ const fail = (error: unknown, fallback: string) => {
   return NextResponse.json({ error: fallback }, { status: 500 });
 };
 
-export async function GET() {
+export async function GET(request: NextRequest) {
   try {
-    const [base, extra, money, migrationCandidates] = await Promise.all([crm.getAll(), portal.getPortalAdminData(), accounting.getAccountingData(), crm.listFollowupMigrationCandidates()]);
+    const ws = request.nextUrl.searchParams.get("workspace");
+    const workspaceType = ws === "PERSONAL" || ws === "BUSINESS" ? ws : undefined;
+    const [base, extra, money, migrationCandidates] = await Promise.all([crm.getAll({ workspaceType }), portal.getPortalAdminData(), accounting.getAccountingData(), crm.listFollowupMigrationCandidates()]);
     return NextResponse.json({ ...base, ...extra, ...money, mailConfigured: mailConfigured(), migrationCandidates });
   } catch (error) {
     return fail(error, "دریافت اطلاعات ممکن نشد.");
@@ -51,6 +53,8 @@ export async function POST(request: NextRequest) {
       if (wt !== "BUSINESS" && wt !== "PERSONAL") throw new crm.CrmError("نوع فضای کاری نامعتبر است.");
       await crm.migrateFollowupWorkspace(id, wt, Boolean(payload.includeChildren));
     }
+    else if (action === "followup.recurrence.set") await crm.setFollowupRecurrence(Number(payload.templateFollowupId) || id, payload);
+    else if (action === "followup.recurrence.remove") await crm.removeFollowupRecurrence(Number(payload.templateFollowupId) || id);
     else if (action === "followupComment.create") await crm.addFollowupComment(Number(payload.followupId) || 0, payload);
     else if (action === "file.create") await crm.createFile(payload);
     else if (action === "seller.update") await accounting.updateSeller(payload);

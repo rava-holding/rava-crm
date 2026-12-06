@@ -1,15 +1,19 @@
 import { db } from "@/db";
-import { activities, clientUsers, companies, contacts, files, followups, followupComments, invoices, payments, projects, receivedItems, timeEntries } from "@/db/schema";
+import { activities, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, payments, projects, receivedItems, timeEntries } from "@/db/schema";
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
-import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
+import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceType } from "@/lib/constants";
+import { ACTIVITY_KINDS, FILE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type RecurrenceFreq, type WorkspaceType } from "@/lib/constants";
+import { expandRecurringFollowups, iranianWeekday } from "@/lib/recurrence";
 import { isPersonalWorkspace } from "@/lib/workspace";
-
 function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>) {
-  if (!isPersonalWorkspace(v.workspaceType)) return;
+  if (!isPersonalWorkspace(v.workspaceType)) {
+    v.personalAmountRial = null;
+    v.personalFinanceNote = "";
+    return;
+  }
   if (v.projectId != null || v.companyId != null) throw new CrmError("تسک شخصی نمی‌تواند به شرکت یا پروژه وصل باشد.");
   v.projectId = null;
   v.companyId = null;
@@ -21,7 +25,7 @@ function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>) {
 export function assertBusinessFollowup(row: { workspaceType?: string }) {
   if (isPersonalWorkspace(row.workspaceType)) throw new CrmError("این کار مربوط به فضای شخصی است.");
 }
-export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL };
+export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL };
 
 export class CrmError extends Error {}
 
@@ -45,17 +49,20 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 
 /* ---------- reads ---------- */
 
-export async function getAll() {
-  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows] = await Promise.all([
+export async function getAll(opts: { workspaceType?: WorkspaceType } = {}) {
+  await expandRecurringFollowups();
+  const followupWhere = opts.workspaceType ? and(isNull(followups.deletedAt), eq(followups.workspaceType, opts.workspaceType)) : isNull(followups.deletedAt);
+  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows, recurrenceRows] = await Promise.all([
     db.select().from(companies).where(isNull(companies.deletedAt)).orderBy(asc(companies.name)),
     db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(asc(projects.id)),
     db.select().from(contacts).where(isNull(contacts.deletedAt)).orderBy(desc(contacts.createdAt), desc(contacts.id)),
     db.select().from(activities).where(isNull(activities.deletedAt)).orderBy(desc(activities.createdAt), desc(activities.id)),
-    db.select().from(followups).where(isNull(followups.deletedAt)).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
+    db.select().from(followups).where(followupWhere).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
     db.select(fileMeta).from(files).where(isNull(files.deletedAt)).orderBy(desc(files.createdAt), desc(files.id)),
     db.select().from(followupComments).innerJoin(followups, eq(followupComments.followupId, followups.id)).where(isNull(followups.deletedAt)).then(r => r.map(x => x.followup_comments)).then(r => r.sort((a, b) => +b.createdAt - +a.createdAt || b.id - a.id)),
+    db.select().from(followupRecurrence),
   ]);
-  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows };
+  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows };
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {
@@ -84,7 +91,7 @@ export async function searchContacts(search = "") {
 }
 
 export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" | "all" | "my_day";
-export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean; workspaceType?: WorkspaceType; personalCategory?: string };
+export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean; workspaceType?: WorkspaceType; personalCategory?: string; expandRecurrence?: boolean };
 
 function passesMyDay(f: { myDayOn: string; dueDate: string; isDone: boolean; snoozedUntil: Date | null }, today: string, now: number) {
   if (f.isDone) return false;
@@ -93,6 +100,7 @@ function passesMyDay(f: { myDayOn: string; dueDate: string; isDone: boolean; sno
 }
 
 export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string, filter: FollowupFilter = {}) {
+  if (filter.expandRecurrence !== false) await expandRecurringFollowups();
   const pid = projectId ?? filter.projectId;
   const workspaceType = filter.workspaceType ?? WORKSPACE_BUSINESS;
   if (scope === "my_day" && workspaceType !== WORKSPACE_PERSONAL) throw new CrmError("فیلتر «روز من» فقط برای تسک‌های شخصی است.");
@@ -417,6 +425,13 @@ async function followupValues(input: Input, partial: boolean, selfId?: number) {
   if (has(input, "myDayOn") || input.myDayOn === "") {
     v.myDayOn = input.myDayOn === "" || input.myDayOn === null ? "" : date(input.myDayOn);
   }
+  if (personal) {
+    if (has(input, "personalAmountRial") || input.personalAmountRial === null || input.personalAmountRial === "") {
+      const raw = input.personalAmountRial;
+      v.personalAmountRial = raw === "" || raw == null ? null : Math.round(number(raw));
+    }
+    if (!partial || has(input, "personalFinanceNote")) v.personalFinanceNote = text(input.personalFinanceNote);
+  }
   const snooze = snoozeUntil(input);
   if (snooze !== undefined) v.snoozedUntil = snooze;
   const status = has(input, "status") ? oneOf(TASK_STATUSES, input.status, "باز") : has(input, "isDone") ? (input.isDone ? "انجام‌شده" : "باز") : undefined;
@@ -452,6 +467,36 @@ export async function addFollowupComment(followupId: number, input: Input) {
   if (!exists) throw new CrmError("پیگیری پیدا نشد.");
   return one(db.insert(followupComments).values({ followupId, body }).returning(), "ثبت یادداشت ممکن نشد.");
 }
+export async function setFollowupRecurrence(templateFollowupId: number, input: Input) {
+  const freq = text(input.freq) as RecurrenceFreq;
+  if (!RECURRENCE_FREQS.includes(freq)) throw new CrmError("تکرار نامعتبر است (daily / weekly / monthly / yearly).");
+  const [template] = await db.select().from(followups).where(and(eq(followups.id, templateFollowupId), isNull(followups.deletedAt)));
+  if (!template) throw new CrmError("تسک الگو پیدا نشد.");
+  if (template.recurrenceRuleId) throw new CrmError("تسک‌های ساخته‌شده از تکرار نمی‌توانند الگو باشند.");
+  const anchor = template.dueDate || todayISO();
+  const row = {
+    templateFollowupId,
+    freq,
+    interval: Math.max(1, number(input.interval) || 1),
+    byWeekday: Array.isArray(input.byWeekday) ? input.byWeekday.map(n => Number(n)).filter(n => n >= 0 && n <= 6) : (freq === "weekly" ? [iranianWeekday(anchor)] : []),
+    byJalaliDay: Math.min(31, Math.max(1, number(input.byJalaliDay) || Number(toJalaliISO(anchor).slice(8, 10)) || 1)),
+    until: input.until === "" || input.until == null ? "" : date(input.until),
+    lastExpandedOn: "",
+  };
+  const [existing] = await db.select().from(followupRecurrence).where(eq(followupRecurrence.templateFollowupId, templateFollowupId));
+  if (existing) return one(db.update(followupRecurrence).set(row).where(eq(followupRecurrence.id, existing.id)).returning(), "ذخیره تکرار ممکن نشد.");
+  return one(db.insert(followupRecurrence).values(row).returning(), "ذخیره تکرار ممکن نشد.");
+}
+
+export async function removeFollowupRecurrence(templateFollowupId: number) {
+  await db.delete(followupRecurrence).where(eq(followupRecurrence.templateFollowupId, templateFollowupId));
+}
+
+export async function getFollowupRecurrence(templateFollowupId: number) {
+  const [rule] = await db.select().from(followupRecurrence).where(eq(followupRecurrence.templateFollowupId, templateFollowupId));
+  return rule ?? null;
+}
+
 export async function setFollowupDone(id: number, isDone: boolean) {
   return one(db.update(followups).set({ isDone, status: isDone ? "انجام‌شده" : "باز", completedAt: isDone ? new Date() : null, ...(isDone ? { snoozedUntil: null } : {}) }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
 }

@@ -90,6 +90,11 @@ export const followups = pgTable("followups", {
   personalCategory: text("personal_category").notNull().default(""),
   // Tehran calendar day YYYY-MM-DD when pinned for «روز من»; empty = not pinned.
   myDayOn: text("my_day_on").notNull().default(""),
+  // PERSONAL-only; never in accounting or client reports.
+  personalAmountRial: rial("personal_amount_rial"),
+  personalFinanceNote: text("personal_finance_note").notNull().default(""),
+  // Set when this row was materialized from followup_recurrence.
+  recurrenceRuleId: integer("recurrence_rule_id"),
   doneByClientUserId: integer("done_by_client_user_id"),
   deletedAt: timestamp("deleted_at"),
   completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
@@ -97,6 +102,18 @@ export const followups = pgTable("followups", {
 });
 
 // Internal, timestamped log on a follow-up ("called them, they'll answer Sunday"). Never shown to the client.
+export const followupRecurrence = pgTable("followup_recurrence", {
+  id: serial("id").primaryKey(),
+  templateFollowupId: integer("template_followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),
+  freq: text("freq").notNull(),
+  interval: integer("interval").notNull().default(1),
+  byWeekday: integer("by_weekday").array().notNull().default(sql`'{}'::integer[]`),
+  byJalaliDay: integer("by_jalali_day").notNull().default(0),
+  until: text("until").notNull().default(""),
+  lastExpandedOn: text("last_expanded_on").notNull().default(""),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [uniqueIndex("followup_recurrence_template").on(t.templateFollowupId)]);
+
 export const followupComments = pgTable("followup_comments", {
   id: serial("id").primaryKey(),
   followupId: integer("followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),
