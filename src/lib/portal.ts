@@ -5,7 +5,8 @@ import { activities, clientUsers, companies, followups, loginTokens, projects, r
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
 import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
 import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
-import { TASK_CANCELLED, TASK_ON_HOLD } from "@/lib/constants";
+import { TASK_CANCELLED, TASK_ON_HOLD, WORKSPACE_BUSINESS } from "@/lib/constants";
+import { assertBusinessFollowup } from "@/lib/crm";
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
 
@@ -262,7 +263,7 @@ export async function getReportStatus(companyId: number, month: string) {
 async function sharedTasks(companyId: number) {
   const rows = await db.select({ task: followups, projectName: projects.name }).from(followups)
     .innerJoin(projects, eq(followups.projectId, projects.id))
-    .where(and(eq(projects.companyId, companyId), eq(followups.sharedWithClient, true), isNull(followups.deletedAt), isNull(projects.deletedAt)))
+    .where(and(eq(projects.companyId, companyId), eq(followups.workspaceType, WORKSPACE_BUSINESS), eq(followups.sharedWithClient, true), isNull(followups.deletedAt), isNull(projects.deletedAt)))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   // Only the fields a client may see; execution team assignees are strictly internal.
   return rows.map(r => ({ id: r.task.id, title: r.task.title, dueDate: r.task.dueDate, isDone: r.task.isDone, status: r.task.status, priority: r.task.priority, ownerSide: r.task.ownerSide, assignee: r.task.ownerSide === "client" ? r.task.assignee : "", projectName: r.projectName, doneByClient: r.task.doneByClientUserId !== null, completedAt: r.task.completedAt }));
@@ -340,6 +341,7 @@ export async function addOwnerComment(companyId: number, c: CommentInput) {
 export async function clientToggleTask(email: string, taskId: number, isDone: boolean) {
   const [row] = await db.select({ task: followups, companyId: projects.companyId }).from(followups).innerJoin(projects, eq(followups.projectId, projects.id)).where(and(eq(followups.id, taskId), isNull(followups.deletedAt), isNull(projects.deletedAt)));
   if (!row || !row.companyId) throw new CrmError("کار پیدا نشد.");
+  assertBusinessFollowup(row.task);
   const user = await clientUser(email, row.companyId);
   if (row.task.ownerSide !== "client" || !row.task.sharedWithClient) throw new CrmError("این کار برعهده‌ی شما نیست.");
   await db.update(followups).set({

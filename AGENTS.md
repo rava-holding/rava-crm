@@ -14,3 +14,18 @@ See `CLAUDE.md` for full repository conventions (MCP parity, UI rules, Rava bran
 5. **Comments & descriptions:** Owner-side report comments shown to clients use `OWNER_NAME` (`getClientReport` normalizes `authorKind === "owner"`). Do not write internal team member names into client-facing `time_entries.description`, selected `activityIds` notes, or `sharedWithClient` task titles.
 6. **Regression tests required:** Any change to reports, portal endpoints, exports, or MCP report tools must preserve and pass `src/lib/__tests__/client-report-privacy.test.ts` (`npm test`).
 7. **Never send client emails unapproved:** Always generate/send review copies (`onlyToOwner: true` or local/read-only inspection) and obtain explicit owner approval before emailing any client.
+
+## Hard Business Rule (P0): Personal Workspace Privacy
+
+The CRM has two owner workspaces on `followups`: **BUSINESS** (default) and **PERSONAL** (owner-private life tasks). PERSONAL data is strictly internal—like execution-team identities in client reports.
+
+1. **Default BUSINESS:** Every row defaults to `BUSINESS`. Standalone tasks without `companyId`/`projectId` are not personal until the owner migrates or creates them in the personal workspace.
+2. **PERSONAL invariants (server):** `projectId` and `companyId` must be null; `sharedWithClient` must be false; parent and child share the same `workspaceType`. Enforced via `applyPersonalInvariants()` in `src/lib/crm.ts`, `followupValues`, and DB CHECK constraints.
+3. **Never expose PERSONAL in client-facing channels:** client portal (`/api/client/*`), `sharedTasks`, `buildClientReport` / `getClientReport`, weekly/PDF reports, MCP report preview/send tools, company open-task SQL aggregates, or future client exports.
+4. **Enforce on the server** in `portal.ts` / `crm.ts`—UI filtering alone is insufficient. `listFollowups` defaults to `BUSINESS`.
+5. **Owner/admin + MCP** may read/write PERSONAL via admin API and MCP with `workspaceType: PERSONAL`. Omitting `workspaceType` on `list_followups` returns BUSINESS-only. Do not mention personal task titles in client emails or report drafts.
+6. **Global search:** In BUSINESS mode, PERSONAL titles must not appear (`GlobalSearch` + active workspace).
+7. **Logging:** Avoid logging full PERSONAL titles in shared production logs; prefer IDs where possible.
+8. **Accounting:** PERSONAL finance fields (Phase 2+) must never flow into `accounting.ts` or client money summaries.
+9. **Migration:** Promoting tasks to PERSONAL requires owner-confirmed UI or explicit MCP `migrate_followup_workspace`—no automatic heuristics.
+10. **Regression tests:** Maintain `src/lib/__tests__/personal-task-privacy.test.ts` with `npm test`. Every personal-workspace UI capability ships with matching MCP tools in the same change (`CLAUDE.md` MCP parity rule).

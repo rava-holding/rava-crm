@@ -5,8 +5,23 @@ import { daysFromToday, normalizeDate, todayISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, isTaskClosed, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES } from "@/lib/constants";
-export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES };
+import { ACTIVITY_KINDS, FILE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceType } from "@/lib/constants";
+import { isPersonalWorkspace } from "@/lib/workspace";
+
+function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>) {
+  if (!isPersonalWorkspace(v.workspaceType)) return;
+  if (v.projectId != null || v.companyId != null) throw new CrmError("تسک شخصی نمی‌تواند به شرکت یا پروژه وصل باشد.");
+  v.projectId = null;
+  v.companyId = null;
+  v.sharedWithClient = false;
+  v.ownerSide = "team";
+  v.assignee = "";
+}
+
+export function assertBusinessFollowup(row: { workspaceType?: string }) {
+  if (isPersonalWorkspace(row.workspaceType)) throw new CrmError("این کار مربوط به فضای شخصی است.");
+}
+export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL };
 
 export class CrmError extends Error {}
 
@@ -55,7 +70,7 @@ export async function getProject(id: number) {
   const [projectContacts, projectActivities, projectFollowups, projectFiles] = await Promise.all([
     db.select().from(contacts).where(and(eq(contacts.projectId, id), isNull(contacts.deletedAt))).orderBy(asc(contacts.id)),
     db.select().from(activities).where(and(eq(activities.projectId, id), isNull(activities.deletedAt))).orderBy(desc(activities.createdAt)),
-    db.select().from(followups).where(and(eq(followups.projectId, id), isNull(followups.deletedAt))).orderBy(asc(followups.isDone), asc(followups.dueDate)),
+    db.select().from(followups).where(and(eq(followups.projectId, id), eq(followups.workspaceType, WORKSPACE_BUSINESS), isNull(followups.deletedAt))).orderBy(asc(followups.isDone), asc(followups.dueDate)),
     db.select(fileMeta).from(files).where(and(eq(files.projectId, id), isNull(files.deletedAt))).orderBy(desc(files.createdAt)),
   ]);
   return { ...project, contacts: projectContacts, activities: projectActivities, followups: projectFollowups, files: projectFiles };
@@ -68,13 +83,28 @@ export async function searchContacts(search = "") {
     .orderBy(asc(contacts.name));
 }
 
-export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" | "all";
-export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean };
+export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" | "all" | "my_day";
+export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean; workspaceType?: WorkspaceType; personalCategory?: string };
+
+function passesMyDay(f: { myDayOn: string; dueDate: string; isDone: boolean; snoozedUntil: Date | null }, today: string, now: number) {
+  if (f.isDone) return false;
+  if (f.snoozedUntil && +f.snoozedUntil > now) return false;
+  return f.myDayOn === today || f.dueDate === today;
+}
+
 export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string, filter: FollowupFilter = {}) {
   const pid = projectId ?? filter.projectId;
+  const workspaceType = filter.workspaceType ?? WORKSPACE_BUSINESS;
+  if (scope === "my_day" && workspaceType !== WORKSPACE_PERSONAL) throw new CrmError("فیلتر «روز من» فقط برای تسک‌های شخصی است.");
   const rows = await db.select({ followup: followups, projectName: projects.name, client: projects.client, projectCompanyId: projects.companyId, projectDeletedAt: projects.deletedAt })
     .from(followups).leftJoin(projects, eq(followups.projectId, projects.id))
-    .where(and(isNull(followups.deletedAt), pid ? eq(followups.projectId, pid) : undefined, filter.parentId ? eq(followups.parentId, filter.parentId) : undefined))
+    .where(and(
+      isNull(followups.deletedAt),
+      eq(followups.workspaceType, workspaceType),
+      pid ? eq(followups.projectId, pid) : undefined,
+      filter.parentId ? eq(followups.parentId, filter.parentId) : undefined,
+      filter.personalCategory ? eq(followups.personalCategory, filter.personalCategory) : undefined,
+    ))
     .orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id));
   const today = todayISO();
   const now = Date.now();
@@ -85,6 +115,7 @@ export async function listFollowups(scope: FollowupScope = "open", projectId?: n
     if (ownerSide && f.ownerSide !== ownerSide) return false;
     if (scope === "all") return true;
     if (scope === "done") return f.isDone;
+    if (scope === "my_day") return passesMyDay(f, today, now);
     if (f.isDone) return false;
     if (scope === "overdue") return !!f.dueDate && f.dueDate < today;
     if (scope === "today") return f.dueDate === today;
@@ -93,19 +124,72 @@ export async function listFollowups(scope: FollowupScope = "open", projectId?: n
   });
 }
 
-export async function overview() {
-  const [all, open] = await Promise.all([db.select().from(projects).where(isNull(projects.deletedAt)), listFollowups("open")]);
+function followupBuckets(open: Awaited<ReturnType<typeof listFollowups>>) {
   const today = todayISO();
+  const now = Date.now();
   return {
+    overdue: open.filter(f => f.dueDate && f.dueDate < today),
+    today: open.filter(f => f.dueDate === today),
+    upcoming: open.filter(f => f.dueDate && f.dueDate > today && daysFromToday(f.dueDate) <= 7),
+    myDay: open.filter(f => passesMyDay(f, today, now)),
+    openCount: open.length,
+  };
+}
+
+export async function overview(workspaceType?: WorkspaceType) {
+  const [all, openBusiness, openPersonal] = await Promise.all([
+    db.select().from(projects).where(isNull(projects.deletedAt)),
+    listFollowups("open", undefined, undefined, { workspaceType: WORKSPACE_BUSINESS }),
+    listFollowups("open", undefined, undefined, { workspaceType: WORKSPACE_PERSONAL }),
+  ]);
+  const today = todayISO();
+  const base = {
     today,
     projects: { total: all.length, active: all.filter(p => p.status === "در حال انجام").length, waiting: all.filter(p => p.status === "در انتظار").length, done: all.filter(p => p.status === "تکمیل شده").length },
-    followups: {
-      overdue: open.filter(f => f.dueDate && f.dueDate < today),
-      today: open.filter(f => f.dueDate === today),
-      upcoming: open.filter(f => f.dueDate && f.dueDate > today && daysFromToday(f.dueDate) <= 7),
-      openCount: open.length,
-    },
+    followups: followupBuckets(openBusiness),
+    personal: { followups: followupBuckets(openPersonal) },
   };
+  if (workspaceType === WORKSPACE_BUSINESS) {
+    const { personal: _p, ...rest } = base;
+    void _p;
+    return rest;
+  }
+  if (workspaceType === WORKSPACE_PERSONAL) return { today, personal: base.personal };
+  return base;
+}
+
+export async function listFollowupMigrationCandidates() {
+  return db.select().from(followups).where(and(
+    eq(followups.workspaceType, WORKSPACE_BUSINESS),
+    isNull(followups.projectId),
+    isNull(followups.companyId),
+    isNull(followups.deletedAt),
+  )).orderBy(desc(followups.id));
+}
+
+export async function migrateFollowupWorkspace(id: number, workspaceType: WorkspaceType, includeChildren = false) {
+  const row = await one(db.select().from(followups).where(and(eq(followups.id, id), isNull(followups.deletedAt))), "تسک پیدا نشد.");
+  const ids = [id];
+  if (includeChildren) {
+    const collect = async (parentId: number) => {
+      const kids = await db.select({ id: followups.id }).from(followups).where(and(eq(followups.parentId, parentId), isNull(followups.deletedAt)));
+      for (const k of kids) { ids.push(k.id); await collect(k.id); }
+    };
+    await collect(id);
+  }
+  if (workspaceType === WORKSPACE_PERSONAL && (row.projectId != null || row.companyId != null)) {
+    throw new CrmError("تسک وصل به مشتری را نمی‌توان مستقیم شخصی کرد؛ ابتدا پیوند را حذف کنید.");
+  }
+  const patch: Partial<typeof followups.$inferInsert> = { workspaceType };
+  if (workspaceType === WORKSPACE_PERSONAL) {
+    patch.projectId = null;
+    patch.companyId = null;
+    patch.sharedWithClient = false;
+    patch.ownerSide = "team";
+    patch.assignee = "";
+  }
+  await db.update(followups).set(patch).where(inArray(followups.id, ids));
+  return one(db.select().from(followups).where(eq(followups.id, id)), "تسک پیدا نشد.");
 }
 
 export async function listFiles(filter: { projectId?: number; search?: string } = {}) {
@@ -124,7 +208,7 @@ export async function listCompanies(search = "") {
     company: companies,
     projectCount: sql<number>`(select count(*)::int from projects p where p.company_id = "companies"."id" and p.deleted_at is null)`,
     contactCount: sql<number>`(select count(*)::int from contacts c where c.company_id = "companies"."id" and c.deleted_at is null)`,
-    openFollowups: sql<number>`(select count(*)::int from followups f join projects p on p.id = f.project_id where p.company_id = "companies"."id" and p.deleted_at is null and f.deleted_at is null and not f.is_done)`,
+    openFollowups: sql<number>`(select count(*)::int from followups f join projects p on p.id = f.project_id where p.company_id = "companies"."id" and p.deleted_at is null and f.deleted_at is null and f.workspace_type = 'BUSINESS' and not f.is_done)`,
   }).from(companies)
     .where(and(isNull(companies.deletedAt), search ? or(ilike(companies.name, q), ilike(companies.industry, q), ilike(companies.notes, q)) : undefined))
     .orderBy(asc(companies.name))
@@ -137,7 +221,7 @@ export async function getCompany(id: number) {
   const ids = companyProjects.map(p => p.id);
   const [companyContacts, openFollowups, recentActivities] = await Promise.all([
     db.select().from(contacts).where(and(eq(contacts.companyId, id), isNull(contacts.deletedAt))).orderBy(asc(contacts.name)),
-    db.select().from(followups).where(and(or(ids.length ? inArray(followups.projectId, ids) : undefined, eq(followups.companyId, id)), eq(followups.isDone, false), isNull(followups.deletedAt))).orderBy(asc(followups.dueDate)),
+    db.select().from(followups).where(and(or(ids.length ? inArray(followups.projectId, ids) : undefined, eq(followups.companyId, id)), eq(followups.workspaceType, WORKSPACE_BUSINESS), eq(followups.isDone, false), isNull(followups.deletedAt))).orderBy(asc(followups.dueDate)),
     ids.length ? db.select().from(activities).where(and(inArray(activities.projectId, ids), isNull(activities.deletedAt))).orderBy(desc(activities.createdAt)).limit(10) : [],
   ]);
   return { ...company, projects: companyProjects, contacts: companyContacts, openFollowups, recentActivities };
@@ -298,28 +382,55 @@ export function snoozeUntil(input: Input): Date | null | undefined {
 }
 async function followupValues(input: Input, partial: boolean, selfId?: number) {
   const v: Partial<typeof followups.$inferInsert> = {};
+  let effectiveWorkspace = oneOf(WORKSPACE_TYPES, input.workspaceType, WORKSPACE_BUSINESS);
+  if (partial && selfId && !has(input, "workspaceType")) {
+    const [cur] = await db.select({ workspaceType: followups.workspaceType }).from(followups).where(eq(followups.id, selfId));
+    if (cur) effectiveWorkspace = cur.workspaceType as WorkspaceType;
+  }
+  if (!partial || has(input, "workspaceType")) v.workspaceType = oneOf(WORKSPACE_TYPES, input.workspaceType, WORKSPACE_BUSINESS);
   if (has(input, "parentId") || input.parentId === null) v.parentId = await parentRef(input.parentId, selfId);
-  if (!partial || has(input, "projectId") || input.projectId === null) v.projectId = await projectRef(input.projectId, false);
-  if (!partial || has(input, "companyId") || input.companyId === null) v.companyId = await companyRef(input.companyId);
+  if (v.parentId) {
+    const [parent] = await db.select({ workspaceType: followups.workspaceType }).from(followups).where(eq(followups.id, v.parentId));
+    if (parent && v.workspaceType && parent.workspaceType !== v.workspaceType) throw new CrmError("زیرتسک باید همان فضای کاری والد را داشته باشد.");
+    if (parent && !has(input, "workspaceType")) { v.workspaceType = parent.workspaceType; effectiveWorkspace = parent.workspaceType as WorkspaceType; }
+  }
+  const personal = isPersonalWorkspace(v.workspaceType ?? effectiveWorkspace);
+  if (!personal || !partial || has(input, "projectId") || input.projectId === null) {
+    if (!personal) {
+      if (!partial || has(input, "projectId") || input.projectId === null) v.projectId = await projectRef(input.projectId, false);
+      if (!partial || has(input, "companyId") || input.companyId === null) v.companyId = await companyRef(input.companyId);
+    } else if (has(input, "projectId") || input.projectId === null || has(input, "companyId") || input.companyId === null) {
+      if (input.projectId != null || input.companyId != null) throw new CrmError("تسک شخصی نمی‌تواند به شرکت یا پروژه وصل باشد.");
+      v.projectId = null;
+      v.companyId = null;
+    }
+  }
   if (!partial || has(input, "title")) { v.title = text(input.title); if (!v.title) throw new CrmError("عنوان تسک الزامی است."); }
   if (!partial || has(input, "dueDate")) v.dueDate = date(input.dueDate);
   if (!partial || has(input, "priority")) v.priority = oneOf(PRIORITIES, input.priority, "معمولی");
-  if (!partial || has(input, "ownerSide")) v.ownerSide = oneOf(OWNER_SIDES, input.ownerSide, "team");
-  if (!partial || has(input, "assignee")) v.assignee = text(input.assignee);
-  if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
+  if (!personal) {
+    if (!partial || has(input, "ownerSide")) v.ownerSide = oneOf(OWNER_SIDES, input.ownerSide, "team");
+    if (!partial || has(input, "assignee")) v.assignee = text(input.assignee);
+    if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
+  }
+  if (!partial || has(input, "personalCategory")) v.personalCategory = text(input.personalCategory);
+  if (has(input, "myDayOn") || input.myDayOn === "") {
+    v.myDayOn = input.myDayOn === "" || input.myDayOn === null ? "" : date(input.myDayOn);
+  }
   const snooze = snoozeUntil(input);
   if (snooze !== undefined) v.snoozedUntil = snooze;
-  // status and isDone are one thing: closing (done or cancelled) clears the snooze.
   const status = has(input, "status") ? oneOf(TASK_STATUSES, input.status, "باز") : has(input, "isDone") ? (input.isDone ? "انجام‌شده" : "باز") : undefined;
   if (status) { v.status = status; v.isDone = isTaskClosed(status); v.doneByClientUserId = null; v.completedAt = v.isDone ? new Date() : null; if (v.isDone) v.snoozedUntil = null; }
+  applyPersonalInvariants(v);
   return v;
 }
 export async function createFollowup(input: Input) {
   const v = await followupValues(input, false);
-  // A sub-task without its own project/company follows its parent.
-  if (v.parentId && !("projectId" in input) && !("companyId" in input)) {
-    const [p] = await db.select({ projectId: followups.projectId, companyId: followups.companyId }).from(followups).where(eq(followups.id, v.parentId));
-    if (p) { v.projectId = p.projectId; v.companyId = p.companyId; }
+  if (v.parentId && !isPersonalWorkspace(v.workspaceType) && !("projectId" in input) && !("companyId" in input)) {
+    const [p] = await db.select({ projectId: followups.projectId, companyId: followups.companyId, workspaceType: followups.workspaceType }).from(followups).where(eq(followups.id, v.parentId));
+    if (p && !isPersonalWorkspace(p.workspaceType)) { v.projectId = p.projectId; v.companyId = p.companyId; }
+    if (p) v.workspaceType = p.workspaceType;
+    applyPersonalInvariants(v);
   }
   return one(db.insert(followups).values(v as typeof followups.$inferInsert).returning(), "ساخت تسک ممکن نشد.");
 }

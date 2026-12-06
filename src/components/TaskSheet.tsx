@@ -1,16 +1,16 @@
 "use client";
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowUpLeft, BellOff, Check, ChevronDown, ChevronLeft, MessageSquareText, Pencil, Plus, Search, Trash2 } from "lucide-react";
-import { Select } from "@/components/Select";
+import { ArrowUpLeft, BellOff, Check, ChevronDown, ChevronLeft, MessageSquareText, Pencil, Plus, Search, Star, Trash2 } from "lucide-react";
+import { ComboInput, Select } from "@/components/Select";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
 import { normalizeSearch } from "@/lib/tags";
-import { PRIORITIES, TASK_CANCELLED, TASK_ON_HOLD, TASK_STATUSES } from "@/lib/constants";
+import { PERSONAL_CATEGORIES, PRIORITIES, TASK_CANCELLED, TASK_ON_HOLD, TASK_STATUSES, WORKSPACE_PERSONAL } from "@/lib/constants";
 import { addDaysISO, dateToISO, daysFromToday, digits, formatDate, relativeLabel, todayISO } from "@/lib/dates";
 
 // The task sheet: the CRM home page. One row per task (follow-up), Excel-like inline editing, sub-tasks, snooze.
 
-export type SheetTask = { id: number; projectId: number | null; companyId: number | null; parentId: number | null; title: string; dueDate: string; status: string; isDone: boolean; priority: string; assignee: string; ownerSide: string; sharedWithClient: boolean; snoozedUntil: string | null; createdAt: string };
+export type SheetTask = { id: number; projectId: number | null; companyId: number | null; parentId: number | null; title: string; dueDate: string; status: string; isDone: boolean; priority: string; assignee: string; ownerSide: string; sharedWithClient: boolean; workspaceType?: string; personalCategory?: string; myDayOn?: string; snoozedUntil: string | null; createdAt: string };
 type SheetProject = { id: number; name: string; companyId: number | null };
 type SheetCompany = { id: number; name: string };
 type SheetComment = { followupId: number; body: string };
@@ -19,7 +19,8 @@ type Act = (name: string, payload: Record<string, unknown>, success?: string) =>
 const PRIORITY_RANK: Record<string, number> = { فوری: 0, مهم: 1, معمولی: 2, کم: 3 };
 const STATUS_ORDER = ["در جریان", "باز", TASK_ON_HOLD, "انجام‌شده", TASK_CANCELLED];
 const FILTERS = [["active", "فعال"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["cancelled", "لغوشده"], ["all", "همه"]] as const;
-type FilterKey = typeof FILTERS[number][0];
+const PERSONAL_FILTERS = [["active", "فعال"], ["my_day", "روز من"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["cancelled", "لغوشده"], ["all", "همه"]] as const;
+type FilterKey = typeof FILTERS[number][0] | typeof PERSONAL_FILTERS[number][0];
 const chipKind = (s: string) => s === "در جریان" ? "doing" : s === "باز" ? "open" : s === TASK_ON_HOLD ? "hold" : s === TASK_CANCELLED ? "cancelled" : "done";
 
 const TEHRAN = "+03:30";
@@ -88,10 +89,11 @@ function SnoozeMenu({ task, anchor, now, onClose, onSnooze }: { task: SheetTask;
   </div>;
 }
 
-export default function TaskSheet({ tasks, projects, companies, comments, act, onEdit, onRemove, onOpenProject }: {
-  tasks: SheetTask[]; projects: SheetProject[]; companies: SheetCompany[]; comments: SheetComment[];
+export default function TaskSheet({ mode = "business", tasks, projects, companies, comments, act, onEdit, onRemove, onOpenProject }: {
+  mode?: "business" | "personal"; tasks: SheetTask[]; projects: SheetProject[]; companies: SheetCompany[]; comments: SheetComment[];
   act: Act; onEdit: (t: SheetTask) => void; onRemove: (t: SheetTask) => void; onOpenProject: (id: number) => void;
 }) {
+  const personal = mode === "personal";
   const [filter, setFilterState] = useState<FilterKey>("active");
   const [query, setQuery] = useState("");
   const [assignee, setAssignee] = useState("");
@@ -106,9 +108,10 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
 
   // Restore the last filter, and re-check snoozes every 30 s so a task reappears by itself.
   // eslint-disable-next-line react-hooks/set-state-in-effect -- reading localStorage after mount
-  useEffect(() => { const saved = localStorage.getItem("tasksFilter") as FilterKey | null; if (saved && FILTERS.some(f => f[0] === saved)) setFilterState(saved); }, []);
+  const filterDefs = personal ? PERSONAL_FILTERS : FILTERS;
+  useEffect(() => { const key = personal ? "tasksFilterPersonal" : "tasksFilter"; const saved = localStorage.getItem(key) as FilterKey | null; if (saved && filterDefs.some(f => f[0] === saved)) setFilterState(saved as FilterKey); }, [personal, filterDefs]);
   useEffect(() => { const timer = setInterval(() => setNow(Date.now()), 30_000); return () => clearInterval(timer); }, []);
-  const setFilter = (f: FilterKey) => { setFilterState(f); localStorage.setItem("tasksFilter", f); };
+  const setFilter = (f: FilterKey) => { setFilterState(f); localStorage.setItem(personal ? "tasksFilterPersonal" : "tasksFilter", f); };
 
   const today = todayISO();
   const search = normalizeSearch(query.trim());
@@ -130,21 +133,24 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
     return { roots, children };
   }, [tasks, filter, now]);
   const { roots, children } = visibleHierarchy;
-  const assignees = useMemo(() => [...new Set(tasks.map(t => t.assignee).filter(Boolean))], [tasks]);
+  const assignees = useMemo(() => personal ? [] : [...new Set(tasks.map(t => t.assignee).filter(Boolean))], [tasks, personal]);
+  const categories = useMemo(() => [...new Set([...PERSONAL_CATEGORIES, ...tasks.map(t => t.personalCategory).filter((c): c is string => !!c)])], [tasks]);
 
   const cmp = (a: SheetTask, b: SheetTask) => (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2) || (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.id - b.id;
-  const sheetName = (t: SheetTask) => `${t.title} ${comp(t.companyId)?.name ?? ""} ${proj(t.projectId)?.name ?? ""} ${t.assignee}`;
+  const sheetName = (t: SheetTask) => `${t.title} ${personal ? t.personalCategory ?? "" : `${comp(t.companyId)?.name ?? ""} ${proj(t.projectId)?.name ?? ""} ${t.assignee}`}`;
+  const passesMyDay = (t: SheetTask) => !t.isDone && !isSnoozed(t, now) && (t.myDayOn === today || t.dueDate === today);
 
   /** Does the task itself pass the current filter? */
   function passes(t: SheetTask) {
     if (assignee && t.assignee !== assignee) return false;
     if (search && !normalizeSearch(sheetName(t)).includes(search)) return false;
+    if (filter === "my_day") return passesMyDay(t);
     if (filter === "snoozed") return isSnoozed(t, now);
     if (filter === "done") return t.status === "انجام‌شده";
     if (filter === "cancelled") return t.status === TASK_CANCELLED;
     if (filter === "all") return true;
     if (filter === "today") return !t.isDone && t.status !== TASK_ON_HOLD && !!t.dueDate && t.dueDate <= today;
-    return !t.isDone;
+    return !t.isDone && t.status !== TASK_CANCELLED;
   }
   /** A task is shown when it passes, or when a descendant passes (so the path stays visible). */
   const shows = (t: SheetTask): boolean => passes(t) || (children.get(t.id) ?? []).some(shows);
@@ -161,7 +167,7 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
     if (!title.trim() || adding) return;
     setAdding(true);
     try {
-      const saved = await act("followup.create", { title, ...(parent ? { parentId: parent.id } : {}), status: "باز" }, parent ? "زیرتسک اضافه شد" : "تسک اضافه شد");
+      const saved = await act("followup.create", { title, workspaceType: personal ? WORKSPACE_PERSONAL : undefined, ...(parent ? { parentId: parent.id } : {}), status: "باز" }, parent ? "زیرتسک اضافه شد" : "تسک اضافه شد");
       if (saved) {
         if (parent) setSubTitle("");
         else setNewTitle("");
@@ -207,21 +213,23 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
             {proj(t.projectId) && <span className="ts-subline-project">{proj(t.projectId)!.name}</span>}
           </div>}
         </div></td>
+        {personal && <td className="ts-cell ts-myday" data-label="روز من"><button type="button" className={`icon-button tiny ${t.myDayOn === today ? "filter-active" : ""}`} aria-label="پین روز من" data-tip={t.myDayOn === today ? "برداشتن از روز من" : "افزودن به روز من"} onClick={() => set(t, { myDayOn: t.myDayOn === today ? "" : today }, t.myDayOn === today ? "از روز من برداشته شد" : "به روز من اضافه شد")}><Star size={15} fill={t.myDayOn === today ? "currentColor" : "none"} /></button></td>}
         <td className="ts-cell ts-status" data-label="وضعیت"><Select className="ts-sel" value={t.status} onChange={v => set(t, { status: v })} options={TASK_STATUSES.map(s => ({ value: s, label: s }))} /></td>
         <td className="ts-cell ts-priority" data-label="اولویت"><Select className="ts-sel" value={t.priority} onChange={v => set(t, { priority: v })} options={PRIORITIES.map(p => ({ value: p, label: p }))} /></td>
-        <td className="ts-cell ts-link" data-label="پروژه / شرکت"><Select className="ts-sel" searchable value={linkValue(t)} onChange={v => setLink(t, v)} placeholder="—" options={projectOptions} />{link && <button className="ts-project-open" type="button" aria-label={`باز کردن پروژهٔ ${link.name}`} data-tip="باز کردن پروژه" onClick={() => onOpenProject(link.id)}><ArrowUpLeft size={13} /></button>}</td>
+        {personal ? <td className="ts-cell ts-category" data-label="دسته"><ComboInput value={t.personalCategory ?? ""} onChange={v => set(t, { personalCategory: v })} suggestions={[...categories]} placeholder="دسته" /></td>
+          : <td className="ts-cell ts-link" data-label="پروژه / شرکت"><Select className="ts-sel" searchable value={linkValue(t)} onChange={v => setLink(t, v)} placeholder="—" options={projectOptions} />{link && <button className="ts-project-open" type="button" aria-label={`باز کردن پروژهٔ ${link.name}`} data-tip="باز کردن پروژه" onClick={() => onOpenProject(link.id)}><ArrowUpLeft size={13} /></button>}</td>}
         <td className={`ts-cell ts-due ${overdue ? "overdue" : t.dueDate === today ? "due-today" : ""}`} data-label="موعد"><DueCell task={t} onChange={v => set(t, { dueDate: v })} /></td>
         <td className="ts-cell ts-snooze-cell" data-label="اسنوز">{t.isDone ? <span className="ts-dash">—</span> : <button type="button" className={`ts-snooze-btn ${snoozed ? "on" : ""}`} onClick={e => setMenu({ task: t, rect: e.currentTarget.getBoundingClientRect() })}>{snoozed ? <><BellOff size={14} /> {wakeLabel(t.snoozedUntil!)}</> : <><BellOff size={14} /><span>اسنوز</span></>}</button>}</td>
-        <td className="ts-cell ts-assignee" data-label="مسئول"><AssigneeCell value={t.assignee} suggestions={assignees} onChange={v => set(t, { assignee: v })} /></td>
+        {!personal && <td className="ts-cell ts-assignee" data-label="مسئول"><AssigneeCell value={t.assignee} suggestions={assignees} onChange={v => set(t, { assignee: v })} /></td>}
       </tr>
-      {subFor === t.id && <tr className="ts-add-row"><td /><td colSpan={7}><div style={{ paddingInlineStart: (depth + 1) * 22 + 22 }}><input className="ts-add-input" autoFocus placeholder="عنوان زیرتسک و Enter…" readOnly={adding} value={subTitle} onChange={e => setSubTitle(e.target.value)} onBlur={() => { if (!adding && !subTitle.trim()) setSubFor(null); }} onKeyDown={e => { if (e.key === "Enter") { void addTask(subTitle, t); } if (e.key === "Escape") setSubFor(null); }} /></div></td></tr>}
+      {subFor === t.id && <tr className="ts-add-row"><td /><td colSpan={personal ? 7 : 8}><div style={{ paddingInlineStart: (depth + 1) * 22 + 22 }}><input className="ts-add-input" autoFocus placeholder="عنوان زیرتسک و Enter…" readOnly={adding} value={subTitle} onChange={e => setSubTitle(e.target.value)} onBlur={() => { if (!adding && !subTitle.trim()) setSubFor(null); }} onKeyDown={e => { if (e.key === "Enter") { void addTask(subTitle, t); } if (e.key === "Escape") setSubFor(null); }} /></div></td></tr>}
       {open && kids.map(c => renderRow(c, depth + 1))}
     </Fragment>;
   }
 
   return <div className="ts">
     <div className="ts-toolbar">
-      <div className="filter-tabs">{FILTERS.map(([k, label]) => <button key={k} className={filter === k ? "filter-active" : ""} aria-pressed={filter === k} onClick={() => setFilter(k)}>{label}{k === "snoozed" && tasks.some(t => isSnoozed(t, now)) ? ` (${digits(tasks.filter(t => isSnoozed(t, now)).length)})` : ""}</button>)}</div>
+      <div className="filter-tabs">{filterDefs.map(([k, label]) => <button key={k} className={filter === k ? "filter-active" : ""} aria-pressed={filter === k} onClick={() => setFilter(k as FilterKey)}>{label}{k === "snoozed" && tasks.some(t => isSnoozed(t, now)) ? ` (${digits(tasks.filter(t => isSnoozed(t, now)).length)})` : ""}</button>)}</div>
       <div className="ts-tools">
         {assignees.length > 0 && <div className="ts-assignee-filter"><Select value={assignee} onChange={setAssignee} placeholder="همه‌ی مسئولین" options={[{ value: "", label: "همه‌ی مسئولین" }, ...assignees.map(a => ({ value: a, label: a }))]} /></div>}
         <div className="search-box"><Search size={18} /><input placeholder="جستجوی تسک..." value={query} onChange={e => setQuery(e.target.value)} /></div>
@@ -229,13 +237,13 @@ export default function TaskSheet({ tasks, projects, companies, comments, act, o
     </div>
     <div className="panel ts-panel">
       <table className="ts-table">
-        <thead><tr><th className="ts-check" /><th>عنوان</th><th>وضعیت</th><th>اولویت</th><th>پروژه / شرکت</th><th>موعد</th><th>اسنوز</th><th>مسئول</th></tr></thead>
+        <thead><tr><th className="ts-check" /><th>عنوان</th>{personal && <th>روز من</th>}<th>وضعیت</th><th>اولویت</th><th>{personal ? "دسته" : "پروژه / شرکت"}</th><th>موعد</th><th>اسنوز</th>{!personal && <th>مسئول</th>}</tr></thead>
         <tbody>
           {groups.map(g => <Fragment key={g.status}>
-            <tr className="ts-group"><td colSpan={8}><div className="ts-group-head"><span className={`ts-chip ts-chip-${chipKind(g.status)}`}>{g.status}</span><b>{digits(g.items.length)}</b></div></td></tr>
+            <tr className="ts-group"><td colSpan={personal ? 8 : 9}><div className="ts-group-head"><span className={`ts-chip ts-chip-${chipKind(g.status)}`}>{g.status}</span><b>{digits(g.items.length)}</b></div></td></tr>
             {g.items.map(t => renderRow(t, 0))}
           </Fragment>)}
-          <tr className="ts-add-row"><td /><td colSpan={7}><div className="ts-add"><Plus size={15} /><input className="ts-add-input" placeholder="تسک جدید… (عنوان را بنویسید و Enter بزنید)" readOnly={adding} value={newTitle} onChange={e => setNewTitle(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { void addTask(newTitle); } }} /></div></td></tr>
+          <tr className="ts-add-row"><td /><td colSpan={personal ? 6 : 7}><div className="ts-add"><Plus size={15} /><input className="ts-add-input" placeholder={personal ? "کار شخصی جدید… Enter" : "تسک جدید… (عنوان را بنویسید و Enter بزنید)"} readOnly={adding} value={newTitle} onChange={e => setNewTitle(e.target.value)} onKeyDown={e => { if (e.key === "Enter") { void addTask(newTitle); } }} /></div></td></tr>
         </tbody>
       </table>
       {total === 0 && <div className="ts-empty">{filter === "snoozed" ? "تسک اسنوزشده‌ای نیست." : filter === "active" && !search && !assignee ? "تسک فعالی نیست." : "تسکی پیدا نشد."}</div>}

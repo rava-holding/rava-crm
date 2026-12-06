@@ -11,6 +11,11 @@ export const FILE_CATEGORIES = ["فایل", "قرارداد", "پیوست جلس
 export type FileCategory = (typeof FILE_CATEGORIES)[number];
 export const PROJECT_COLORS = ["#0B7A6B", "#F07A5F", "#2B5FC9", "#0A5249", "#74C7B5"] as const;
 export const OWNER_SIDES = ["team", "client"] as const;
+export const WORKSPACE_TYPES = ["BUSINESS", "PERSONAL"] as const;
+export type WorkspaceType = (typeof WORKSPACE_TYPES)[number];
+export const WORKSPACE_BUSINESS = "BUSINESS" satisfies WorkspaceType;
+export const WORKSPACE_PERSONAL = "PERSONAL" satisfies WorkspaceType;
+export const PERSONAL_CATEGORIES = ["خانواده", "سلامت", "مالی شخصی", "خانه", "یادگیری", "سفر", "متفرقه"] as const;
 export const INVOICE_KINDS = ["پیش‌فاکتور", "فاکتور"] as const;
 // پیش‌نویس can still be edited; صادرشده freezes the content (only the status changes after that).
 export const INVOICE_STATUSES = ["پیش‌نویس", "صادرشده", "پرداخت‌شده", "باطل"] as const;

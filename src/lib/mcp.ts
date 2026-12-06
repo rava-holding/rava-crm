@@ -23,7 +23,7 @@ function withJalali(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     out[key] = withJalali(v);
-    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt" || key === "issueDate" || key === "paidOn" || key === "deletedAt" || key === "snoozedUntil") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
+    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt" || key === "issueDate" || key === "paidOn" || key === "deletedAt" || key === "snoozedUntil" || key === "myDayOn") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
   }
   return out;
 }
@@ -72,14 +72,18 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Time tracking: log_time records hours (by person, with a description written for the client). HARD PRIVACY RULE: Rava execution team member identities (person, byPerson, internal team-task assignee) are strictly internal company data and NEVER appear in client reports, PDFs, emails, previews, or the client portal — never write execution team member names in client-facing time entry descriptions, notes selected for reports, or shared task titles. The client portal shows date, project, hours, tags and descriptions, plus tasks shared with the client. get_time_summary and list_time_entries remain internal-only and return person/byPerson for management. Reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use (each with group and value): reuse them instead of inventing variants.
 - Tag groups: a tag written «گروه: مقدار» (e.g. «درخواست: سهیل», «نوع: جلسه», «نوع: توسعه», «نوع: رفع باگ») belongs to a group; a tag without a colon is a plain tag («جریان»). Reports, get_time_summary and list_time_entries return tagGroups (hours per value of each group; entries missing the group are counted separately; an entry with two values of one group counts under both) next to byTag (plain tags only; byTagAll = every raw tag). When logging time, tag who asked («درخواست: …») and the kind of work («نوع: …»). For a monthly report suggest sectionBy="نوع" (preview_report / send_report / weekly variants): the PDF detail table is split into sections with their own subtotals that add up to the total ("project" or "tag:<plain tag>" also work).
-- Tasks (= follow-ups) form the owner's task sheet, which is the CRM home page: each has status (${crm.TASK_STATUSES.join(" / ")}), priority, optional projectId and/or companyId (standalone tasks are allowed) and optional parentId (sub-tasks, any depth; a parent with open sub-tasks cannot be deleted). snooze_followup (or snoozedUntil) hides a task until a time; snoozed tasks are omitted from list_followups unless includeSnoozed. Tasks have ownerSide (team / client), assignee and sharedWithClient (default false). Only set sharedWithClient=true when the user explicitly says the client should see it, and note that team-side assignees are always stripped from client outputs. Each follow-up also has an internal comment log (add_followup_comment / list_followup_comments, never shown to the client): when the user says they followed up on something, add a comment and move its dueDate with update_followup.
+- Tasks (= follow-ups) form the owner's task sheet. workspaceType: BUSINESS (default, CRM/client work) or PERSONAL (کارهای شخصی مالک — هرگز در گزارش کارفرما، پورتال کلاینت یا preview_report نیست). list_followups بدون workspaceType فقط BUSINESS را می‌آورد؛ برای شخصی workspaceType=PERSONAL بده. scope=my_day فقط با PERSONAL (پین روز من + کارهای باز با موعد امروز). دسته شخصی: personalCategory؛ پین «روز من»: myDayOn (YYYY-MM-DD). انتقال تسک یتیم به شخصی: list_followup_migration_candidates و migrate_followup_workspace. BUSINESS tasks: status (${crm.TASK_STATUSES.join(" / ")}), priority, optional projectId/companyId, parentId, snooze, ownerSide/assignee/sharedWithClient (فقط BUSINESS). Internal comment log: add_followup_comment / list_followup_comments.
 - Clients sign in with their email (invite_client_user). Some companies are flagged approvalNotRequired (no monthly approval needed; set via create_company/update_company). Otherwise approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - Accounting (حساب‌ها, internal only: nothing here is shown to or emailed to the client). Every amount is in RIALS (1 toman = 10 rials); convert when the user speaks in toman. A project can have a contract amount and installments (set_project_contract, e.g. 20/45/35%); create_invoice_from_milestone turns an installment into a draft pre-invoice with license and services lines and, by default, a 5% social-security (ماده ۳۸) deduction on the services share (insurancePercent=0 turns it off). create_invoice builds any other pre-invoice/invoice. Invoices start as پیش‌نویس (editable) and update_invoice with status صادرشده issues them, which locks the content and freezes the seller/buyer details; after that only the status changes (پرداخت‌شده, باطل). Issuing needs the seller profile (get_seller_profile / update_seller_profile) and ideally the buyer's legal fields on the company (legalName, nationalId, economicCode, registrationNo, postalCode, invoicePrefix). Numbers look like AVK-1405-001 (company prefix, Jalali year, sequence). record_payment logs money received (optionally against an invoice; an issued invoice turns پرداخت‌شده when fully paid). get_balances shows per company/project: contract, invoiced, received, held deductions, due now and left on the contract. get_invoice returns pdfPath: the PDF opens at the app URL + pdfPath for the signed-in owner.
 - Barter: goods/services we RECEIVE from a partner company (e.g. Tribune / کوشا کیانوش) are logged with record_received_item (rials per unit × quantity), separate from money payments; list_received_items reads them and get_balances shows receivedInKind per company.
 - Deleting (delete_time_entry, delete_followup, delete_activity, delete_contact, delete_project, delete_company, delete_file, delete_invoice, delete_payment, delete_received_item): use ONLY after the user explicitly asks. First show the record to the user: the first call (without confirm_token) deletes nothing and returns a summary + confirm_token. Show that summary and delete only after the user's explicit yes, by calling the same tool again with the same id and the confirm_token. Never reuse or invent a token. Deletes are soft (recoverable by the owner in the DB) and audited. Rules: projects need no activities/followups/hours/invoices/files/contacts and companies need no projects/contacts/invoices/payments/received items (no automatic cascade); hours in a month the client approved or in an emailed report period cannot be deleted; only draft invoices can be deleted (cancel issued ones with update_invoice status باطل); registered payments cannot be deleted over MCP (use update_payment).`;
 
 export const mcpHandler = createMcpHandler(server => {
+  const workspaceArg = z.enum(crm.WORKSPACE_TYPES).optional().describe("BUSINESS = کار مشتری (پیش‌فرض در list_followups). PERSONAL = کار شخصی مالک (هرگز به کارفرما نشان داده نمی‌شود).");
   const taskFields = {
+    workspaceType: workspaceArg,
+    personalCategory: z.string().optional().describe("دسته برای تسک شخصی (مثلاً خانواده، سلامت)"),
+    myDayOn: dateArg.optional().describe("پین «روز من» — تاریخ YYYY-MM-DD؛ رشته خالی پین را برمی‌دارد"),
     ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = our task (default), client = a task the client must do"),
     assignee: z.string().optional().describe("Who is responsible (a team member or a client contact)"),
     sharedWithClient: z.boolean().optional().describe("Show this task to the client in their portal and weekly email. Default false. Only set true when the user explicitly asks."),
@@ -90,9 +94,9 @@ export const mcpHandler = createMcpHandler(server => {
   };
   server.registerTool("crm_overview", {
     title: "CRM overview",
-    description: "Dashboard summary: project counts by status, and open follow-ups that are overdue, due today, or due in the next 7 days.",
-    inputSchema: z.object({}), annotations: readOnly,
-  }, () => run(() => crm.overview()));
+    description: "Dashboard summary: project counts by status, and open follow-ups (overdue, today, upcoming). Returns personal.followups when workspaceType omitted.",
+    inputSchema: z.object({ workspaceType: workspaceArg }), annotations: readOnly,
+  }, ({ workspaceType }) => run(() => crm.overview(workspaceType)));
 
   server.registerTool("list_projects", {
     title: "List projects",
@@ -181,9 +185,21 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("list_followups", {
     title: "List follow-ups",
-    description: "List follow-ups = tasks (to-dos, the owner's task sheet). scope: open (default), overdue, today, upcoming (next 7 days), done, all. Snoozed tasks are left out unless includeSnoozed. Each row has status, parentId, projectId/companyId (both may be empty), snoozedUntil.",
-    inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all"]).optional(), projectId: id.optional(), companyId: id.optional(), parentId: id.optional().describe("Only sub-tasks of this task"), status: z.enum(crm.TASK_STATUSES).optional(), includeSnoozed: z.boolean().optional().describe("Snoozed tasks are hidden by default (like in the owner's task sheet)"), ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = our tasks, client = tasks waiting on the client") }), annotations: readOnly,
-  }, ({ scope, projectId, ownerSide, ...filter }) => run(() => crm.listFollowups(scope, projectId, ownerSide, filter)));
+    description: "List tasks. Default workspaceType=BUSINESS. scope: open, overdue, today, upcoming, done, all, my_day (PERSONAL only: pinned today + open due today). Snoozed hidden unless includeSnoozed.",
+    inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all", "my_day"]).optional(), workspaceType: workspaceArg, personalCategory: z.string().optional(), projectId: id.optional(), companyId: id.optional(), parentId: id.optional().describe("Only sub-tasks of this task"), status: z.enum(crm.TASK_STATUSES).optional(), includeSnoozed: z.boolean().optional().describe("Snoozed tasks are hidden by default (like in the owner's task sheet)"), ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = our tasks, client = tasks waiting on the client") }), annotations: readOnly,
+  }, ({ scope, projectId, ownerSide, workspaceType, ...filter }) => run(() => crm.listFollowups(scope, projectId, ownerSide, { ...filter, workspaceType })));
+
+  server.registerTool("list_followup_migration_candidates", {
+    title: "List migration candidates",
+    description: "تسک‌های BUSINESS بدون شرکت و پروژه که مالک می‌تواند به فضای شخصی منتقل کند (خودکار منتقل نمی‌شوند).",
+    inputSchema: z.object({}), annotations: readOnly,
+  }, () => run(() => crm.listFollowupMigrationCandidates()));
+
+  server.registerTool("migrate_followup_workspace", {
+    title: "Migrate task workspace",
+    description: "انتقال تسک به BUSINESS یا PERSONAL. برای PERSONAL پیوند مشتری پاک می‌شود. includeChildren=true زیرتسک‌ها را هم منتقل می‌کند.",
+    inputSchema: z.object({ followupId: id, workspaceType: z.enum(crm.WORKSPACE_TYPES), includeChildren: z.boolean().optional() }), annotations: write,
+  }, ({ followupId, workspaceType, includeChildren }) => run(() => crm.migrateFollowupWorkspace(followupId, workspaceType, includeChildren)));
 
   server.registerTool("list_followup_comments", {
     title: "List follow-up comments", description: "The internal, timestamped comment log of one follow-up (newest first), e.g. what happened on each follow-up attempt. Never shown to the client.",

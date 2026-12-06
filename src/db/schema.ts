@@ -85,6 +85,11 @@ export const followups = pgTable("followups", {
   ownerSide: text("owner_side").notNull().default("team"),
   assignee: text("assignee").notNull().default(""),
   sharedWithClient: boolean("shared_with_client").notNull().default(false),
+  // BUSINESS (default) = CRM/client work; PERSONAL = owner-private (no company/project links).
+  workspaceType: text("workspace_type").notNull().default("BUSINESS"),
+  personalCategory: text("personal_category").notNull().default(""),
+  // Tehran calendar day YYYY-MM-DD when pinned for «روز من»; empty = not pinned.
+  myDayOn: text("my_day_on").notNull().default(""),
   doneByClientUserId: integer("done_by_client_user_id"),
   deletedAt: timestamp("deleted_at"),
   completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
