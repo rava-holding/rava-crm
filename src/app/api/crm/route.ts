@@ -55,6 +55,7 @@ export async function POST(request: NextRequest) {
     }
     else if (action === "followup.recurrence.set") await crm.setFollowupRecurrence(Number(payload.templateFollowupId) || id, payload);
     else if (action === "followup.recurrence.remove") await crm.removeFollowupRecurrence(Number(payload.templateFollowupId) || id);
+    else if (action === "personalCategory.create") return NextResponse.json({ success: true, category: await crm.createPersonalCategory(payload) });
     else if (action === "followupComment.create") await crm.addFollowupComment(Number(payload.followupId) || 0, payload);
     else if (action === "file.create") await crm.createFile(payload);
     else if (action === "seller.update") await accounting.updateSeller(payload);

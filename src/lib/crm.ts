@@ -1,5 +1,5 @@
 import { db } from "@/db";
-import { activities, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, payments, projects, receivedItems, timeEntries } from "@/db/schema";
+import { activities, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, payments, personalCategories, projects, receivedItems, timeEntries } from "@/db/schema";
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates";
 
@@ -52,7 +52,7 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 export async function getAll(opts: { workspaceType?: WorkspaceType } = {}) {
   await expandRecurringFollowups();
   const followupWhere = opts.workspaceType ? and(isNull(followups.deletedAt), eq(followups.workspaceType, opts.workspaceType)) : isNull(followups.deletedAt);
-  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows, recurrenceRows] = await Promise.all([
+  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows, recurrenceRows, categoryRows] = await Promise.all([
     db.select().from(companies).where(isNull(companies.deletedAt)).orderBy(asc(companies.name)),
     db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(asc(projects.id)),
     db.select().from(contacts).where(isNull(contacts.deletedAt)).orderBy(desc(contacts.createdAt), desc(contacts.id)),
@@ -61,8 +61,9 @@ export async function getAll(opts: { workspaceType?: WorkspaceType } = {}) {
     db.select(fileMeta).from(files).where(isNull(files.deletedAt)).orderBy(desc(files.createdAt), desc(files.id)),
     db.select().from(followupComments).innerJoin(followups, eq(followupComments.followupId, followups.id)).where(isNull(followups.deletedAt)).then(r => r.map(x => x.followup_comments)).then(r => r.sort((a, b) => +b.createdAt - +a.createdAt || b.id - a.id)),
     db.select().from(followupRecurrence),
+    db.select().from(personalCategories).orderBy(asc(personalCategories.name)),
   ]);
-  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows };
+  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows, personalCategories: categoryRows };
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {
@@ -164,6 +165,26 @@ export async function overview(workspaceType?: WorkspaceType) {
   }
   if (workspaceType === WORKSPACE_PERSONAL) return { today, personal: base.personal };
   return base;
+}
+
+export async function listPersonalCategories() {
+  return db.select().from(personalCategories).orderBy(asc(personalCategories.name));
+}
+
+export async function createPersonalCategory(input: Input) {
+  const name = text(input.name);
+  if (!name) throw new CrmError("نام دسته الزامی است.");
+  if (name.length > 80) throw new CrmError("نام دسته حداکثر ۸۰ کاراکتر است.");
+  const [existing] = await db.select().from(personalCategories).where(eq(personalCategories.name, name));
+  if (existing) return existing;
+  return one(db.insert(personalCategories).values({ name }).returning(), "افزودن دسته ممکن نشد.");
+}
+
+async function ensurePersonalCategory(name: string) {
+  const n = text(name);
+  if (!n) return;
+  const [existing] = await db.select({ id: personalCategories.id }).from(personalCategories).where(eq(personalCategories.name, n));
+  if (!existing) await db.insert(personalCategories).values({ name: n });
 }
 
 export async function listFollowupMigrationCandidates() {
@@ -422,6 +443,7 @@ async function followupValues(input: Input, partial: boolean, selfId?: number) {
     if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
   }
   if (!partial || has(input, "personalCategory")) v.personalCategory = text(input.personalCategory);
+  if (personal && v.personalCategory) await ensurePersonalCategory(v.personalCategory);
   if (has(input, "myDayOn") || input.myDayOn === "") {
     v.myDayOn = input.myDayOn === "" || input.myDayOn === null ? "" : date(input.myDayOn);
   }

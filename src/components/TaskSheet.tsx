@@ -89,9 +89,9 @@ function SnoozeMenu({ task, anchor, now, onClose, onSnooze }: { task: SheetTask;
   </div>;
 }
 
-export default function TaskSheet({ mode = "business", tasks, projects, companies, comments, act, onEdit, onRemove, onOpenProject }: {
+export default function TaskSheet({ mode = "business", tasks, projects, companies, comments, personalCategoryNames, act, onEdit, onRemove, onOpenProject }: {
   mode?: "business" | "personal"; tasks: SheetTask[]; projects: SheetProject[]; companies: SheetCompany[]; comments: SheetComment[];
-  act: Act; onEdit: (t: SheetTask) => void; onRemove: (t: SheetTask) => void; onOpenProject: (id: number) => void;
+  personalCategoryNames?: string[]; act: Act; onEdit: (t: SheetTask) => void; onRemove: (t: SheetTask) => void; onOpenProject: (id: number) => void;
 }) {
   const personal = mode === "personal";
   const [filter, setFilterState] = useState<FilterKey>("active");
@@ -134,7 +134,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
   }, [tasks, filter, now]);
   const { roots, children } = visibleHierarchy;
   const assignees = useMemo(() => personal ? [] : [...new Set(tasks.map(t => t.assignee).filter(Boolean))], [tasks, personal]);
-  const categories = useMemo(() => [...new Set<string>([...PERSONAL_CATEGORIES, ...tasks.map(t => t.personalCategory).filter((c): c is string => !!c)])], [tasks]);
+  const categories = useMemo(() => [...new Set<string>([...(personalCategoryNames ?? PERSONAL_CATEGORIES), ...tasks.map(t => t.personalCategory).filter((c): c is string => !!c)])], [tasks, personalCategoryNames]);
 
   const cmp = (a: SheetTask, b: SheetTask) => (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2) || (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.id - b.id;
   const sheetName = (t: SheetTask) => `${t.title} ${personal ? t.personalCategory ?? "" : `${comp(t.companyId)?.name ?? ""} ${proj(t.projectId)?.name ?? ""} ${t.assignee}`}`;

@@ -114,6 +114,13 @@ export const followupRecurrence = pgTable("followup_recurrence", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [uniqueIndex("followup_recurrence_template").on(t.templateFollowupId)]);
 
+/** Owner-defined labels for PERSONAL tasks (presets seeded in migration). */
+export const personalCategories = pgTable("personal_categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [uniqueIndex("personal_categories_name").on(t.name)]);
+
 export const followupComments = pgTable("followup_comments", {
   id: serial("id").primaryKey(),
   followupId: integer("followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),
