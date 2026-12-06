@@ -619,6 +619,16 @@ a { text-decoration: none; color: inherit; }
 .modal-form .weekly-check input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; padding: 0; flex: none; accent-color: var(--primary-solid); box-shadow: none; }
 .modal-form .weekly-check { align-items: center; line-height: 1.7; }
 .modal-form .weekly-check small { color: var(--faint); }
+.migration-lead { margin: 8px 0 0; font-size: 13px; line-height: 1.75; color: var(--muted); max-width: 40rem; }
+.migration-modal { padding-top: 18px; gap: 18px; }
+.migration-list { list-style: none; margin: 0; padding: 0; display: grid; max-height: min(50vh, 320px); overflow-y: auto; border: 1px solid var(--border-soft); border-radius: 12px; background: var(--surface-2); }
+.migration-item { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; cursor: pointer; border-bottom: 1px solid var(--border-soft); line-height: 1.65; }
+.migration-list li:last-child .migration-item { border-bottom: 0; }
+.migration-item:hover { background: var(--surface); }
+.migration-item input[type="checkbox"] { width: 18px; height: 18px; min-height: 0; margin-top: 3px; padding: 0; flex: none; accent-color: var(--primary-solid); box-shadow: none; }
+.migration-item-text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; text-align: right; }
+.migration-item-text strong { font-size: 13.5px; font-weight: 600; color: var(--text); word-break: break-word; }
+.migration-item-text small { font-size: 12px; color: var(--faint); }
 
 /* ---------- Custom dropdown (never the native <select>) ---------- */
 .sel { position: relative; width: 100%; min-width: 0; }
