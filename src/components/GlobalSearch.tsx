@@ -13,7 +13,7 @@ type Source = {
   contacts: { id: number; projectId: number | null; companyId: number | null; name: string; role: string; company: string }[];
 };
 
-export type ActiveWorkspace = "BUSINESS" | "PERSONAL";
+export type ActiveWorkspace = "ALL" | "BUSINESS" | "PERSONAL";
 
 // Normalise Arabic/Persian letter variants and digits so "ي" finds "ی" and "۱" finds "1".
 const norm = normalizeSearch;
@@ -31,15 +31,20 @@ export function GlobalSearch({ data, workspace = "BUSINESS", onPick }: { data: S
     const has = (...parts: string[]) => norm(parts.join(" ")).includes(n);
     const projectName = (id: number | null) => data.projects.find(p => p.id === id)?.name ?? "";
     const out: Item[] = [];
-    if (workspace === "BUSINESS") {
+    if (workspace === "BUSINESS" || workspace === "ALL") {
       data.companies.filter(c => has(c.name, c.industry)).slice(0, 4).forEach(c => out.push({ key: `c${c.id}`, group: "شرکت‌ها", title: c.name, sub: c.industry, target: { section: "companies", id: c.id }, icon: Building2 }));
       data.projects.filter(p => has(p.name, p.client)).slice(0, 5).forEach(p => out.push({ key: `p${p.id}`, group: "پروژه‌ها", title: p.name, sub: p.client, target: { section: "projects", id: p.id }, icon: FolderKanban }));
       data.contacts.filter(c => has(c.name, c.company, c.role)).slice(0, 4).forEach(c => out.push({ key: `k${c.id}`, group: "مخاطبین", title: c.name, sub: [c.role, c.company].filter(Boolean).join(" • "), target: c.companyId ? { section: "companies", id: c.companyId } : c.projectId ? { section: "projects", id: c.projectId } : { section: "contacts", id: null }, icon: UsersRound }));
     }
-    const taskGroup = workspace === "PERSONAL" ? "کارهای شخصی" : "تسک‌ها";
-    data.followups.filter(t => (t.workspaceType ?? "BUSINESS") === workspace && has(t.title)).slice(0, 5).forEach(t => out.push({ key: `t${t.id}`, group: taskGroup, title: t.title, sub: workspace === "BUSINESS" ? projectName(t.projectId) : "", target: { section: "followups", id: t.id }, icon: ClipboardList }));
+    const taskWs = (t: Source["followups"][number]) => t.workspaceType ?? "BUSINESS";
+    const taskMatches = (t: Source["followups"][number]) => (workspace === "ALL" || taskWs(t) === workspace) && has(t.title);
+    const taskGroup = workspace === "PERSONAL" ? "کارهای شخصی" : workspace === "ALL" ? "تسک‌ها (همه)" : "تسک‌ها";
+    data.followups.filter(taskMatches).slice(0, workspace === "ALL" ? 8 : 5).forEach(t => {
+      const personal = taskWs(t) === "PERSONAL";
+      out.push({ key: `t${t.id}`, group: taskGroup, title: t.title, sub: personal ? "شخصی" : projectName(t.projectId), target: { section: "followups", id: t.id }, icon: ClipboardList });
+    });
     return out;
-  }, [q, data]);
+  }, [q, data, workspace]);
 
   useEffect(() => {
     const onDown = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };

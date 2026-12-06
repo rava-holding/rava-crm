@@ -15,6 +15,10 @@ export const WORKSPACE_TYPES = ["BUSINESS", "PERSONAL"] as const;
 export type WorkspaceType = (typeof WORKSPACE_TYPES)[number];
 export const WORKSPACE_BUSINESS = "BUSINESS" satisfies WorkspaceType;
 export const WORKSPACE_PERSONAL = "PERSONAL" satisfies WorkspaceType;
+/** UI sidebar filter only; not stored on followups. */
+export const WORKSPACE_ALL = "ALL" as const;
+export const WORKSPACE_FILTERS = [WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL] as const;
+export type WorkspaceFilter = (typeof WORKSPACE_FILTERS)[number];
 export const PERSONAL_CATEGORIES = ["خانواده", "سلامت", "مالی شخصی", "خانه", "یادگیری", "سفر", "متفرقه"] as const;
 export const RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
 export type RecurrenceFreq = (typeof RECURRENCE_FREQS)[number];
