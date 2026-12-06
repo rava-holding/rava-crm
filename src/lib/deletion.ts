@@ -1,7 +1,7 @@
 import { and, eq, isNull, lte, gte, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
 import { db } from "@/db";
-import { activities, auditLog, companies, contacts, files, followups, invoices, payments, projects, receivedItems, reportApprovals, reportEmails, timeEntries } from "@/db/schema";
+import { activities, auditLog, companies, contacts, files, followups, invoices, payments, projects, receivedItems, reportApprovals, reportEmails, timeEntries, workspaceNotes } from "@/db/schema";
 import { CrmError } from "@/lib/crm";
 import { dateToISO, jalaliMonth, monthLabel, toJalaliISO } from "@/lib/dates";
 import { afterPaymentDeleted } from "@/lib/accounting";
@@ -9,12 +9,12 @@ import { afterPaymentDeleted } from "@/lib/accounting";
 // Soft delete (deletedAt) with the safety rules shared by the MCP delete tools and the web app.
 // Parents can only be deleted when they have no live children (no automatic cascade).
 
-export const SOFT_KINDS = ["timeEntry", "company", "project", "contact", "activity", "followup", "file", "invoice", "payment", "receivedItem"] as const;
+export const SOFT_KINDS = ["timeEntry", "company", "project", "contact", "activity", "followup", "file", "invoice", "payment", "receivedItem", "workspaceNote"] as const;
 export type SoftKind = typeof SOFT_KINDS[number];
 /** "owner-mcp" = MCP tools (strictest); "owner-web" = the signed-in owner in the web app. */
 export type Actor = "owner-mcp" | "owner-web";
 
-const LABEL: Record<SoftKind, string> = { timeEntry: "ثبت ساعت", company: "شرکت", project: "پروژه", contact: "مخاطب", activity: "فعالیت", followup: "پیگیری", file: "فایل", invoice: "فاکتور", payment: "پرداخت", receivedItem: "کالا/خدمت دریافتی" };
+const LABEL: Record<SoftKind, string> = { timeEntry: "ثبت ساعت", company: "شرکت", project: "پروژه", contact: "مخاطب", activity: "فعالیت", followup: "پیگیری", file: "فایل", invoice: "فاکتور", payment: "پرداخت", receivedItem: "کالا/خدمت دریافتی", workspaceNote: "یادداشت فضای کاری" };
 const jalali = (d: string | Date | null | undefined) => (d ? toJalaliISO(typeof d === "string" ? d : dateToISO(d)) : "");
 
 export type Plan = { kind: SoftKind; id: number; summary: Record<string, unknown>; snapshot: Record<string, unknown>; afterPaymentInvoiceId?: number | null };
@@ -61,6 +61,12 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
       const [a] = await db.select().from(activities).where(and(eq(activities.id, id), isNull(activities.deletedAt)));
       if (!a) throw notFound;
       return { kind, id, snapshot: a, summary: { id, type: LABEL[kind], kind: a.kind, title: a.title, contentPreview: a.content.slice(0, 200), createdAtJalali: jalali(a.createdAt), ...(await projectInfo(a.projectId)) } };
+    }
+    case "workspaceNote": {
+      const [n] = await db.select().from(workspaceNotes).where(and(eq(workspaceNotes.id, id), isNull(workspaceNotes.deletedAt)));
+      if (!n) throw notFound;
+      const info = await projectInfo(n.projectId);
+      return { kind, id, snapshot: n, summary: { id, type: LABEL[kind], title: n.title, category: n.category, workspaceType: n.workspaceType, bodyPreview: n.body.slice(0, 200), pinned: n.pinned, updatedAtJalali: jalali(n.updatedAt), ...info, company: n.companyId ? await companyName(n.companyId) : info.company } };
     }
     case "followup": {
       const [f] = await db.select().from(followups).where(and(eq(followups.id, id), isNull(followups.deletedAt)));
@@ -127,7 +133,7 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
   }
 }
 
-const TABLES = { timeEntry: timeEntries, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems } as const;
+const TABLES = { timeEntry: timeEntries, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems, workspaceNote: workspaceNotes } as const;
 
 /** Soft-deletes the planned record and writes the audit row in one transaction. Returns the deletion time. */
 export async function executeDelete(plan: Plan, actor: Actor) {

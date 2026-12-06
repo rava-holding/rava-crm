@@ -121,6 +121,29 @@ export const personalCategories = pgTable("personal_categories", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [uniqueIndex("personal_categories_name").on(t.name)]);
 
+/** Owner workspace notes (internal; never client-facing). Categories seeded in migration. */
+export const noteCategories = pgTable("note_categories", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+}, t => [uniqueIndex("note_categories_name").on(t.name)]);
+
+export const workspaceNotes = pgTable("workspace_notes", {
+  id: serial("id").primaryKey(),
+  title: text("title").notNull(),
+  body: text("body").notNull().default(""),
+  category: text("category").notNull().default(""),
+  workspaceType: text("workspace_type").notNull().default("BUSINESS"),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
+  companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
+  pinned: boolean("pinned").notNull().default(false),
+  /** owner = web UI; mcp = created/updated via MCP agent */
+  authorSource: text("author_source").notNull().default("owner"),
+  deletedAt: timestamp("deleted_at"),
+  updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const followupComments = pgTable("followup_comments", {
   id: serial("id").primaryKey(),
   followupId: integer("followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),

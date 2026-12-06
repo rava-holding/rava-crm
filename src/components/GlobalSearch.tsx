@@ -1,16 +1,17 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Building2, ClipboardList, FolderKanban, Search, UsersRound, X } from "lucide-react";
+import { Building2, ClipboardList, FolderKanban, Search, StickyNote, UsersRound, X } from "lucide-react";
 import { normalizeSearch } from "@/lib/tags";
 
-export type SearchTarget = { section: "projects" | "companies" | "followups" | "contacts"; id: number | null };
+export type SearchTarget = { section: "projects" | "companies" | "followups" | "notes" | "contacts"; id: number | null };
 type Item = { key: string; group: string; title: string; sub: string; target: SearchTarget; icon: typeof Search };
 type Source = {
   companies: { id: number; name: string; industry: string }[];
   projects: { id: number; name: string; client: string }[];
   followups: { id: number; projectId: number | null; title: string; workspaceType?: string }[];
   contacts: { id: number; projectId: number | null; companyId: number | null; name: string; role: string; company: string }[];
+  workspaceNotes?: { id: number; title: string; body: string; category: string; workspaceType?: string }[];
 };
 
 export type ActiveWorkspace = "ALL" | "BUSINESS" | "PERSONAL";
@@ -42,6 +43,11 @@ export function GlobalSearch({ data, workspace = "BUSINESS", onPick }: { data: S
     data.followups.filter(taskMatches).slice(0, workspace === "ALL" ? 8 : 5).forEach(t => {
       const personal = taskWs(t) === "PERSONAL";
       out.push({ key: `t${t.id}`, group: taskGroup, title: t.title, sub: personal ? "شخصی" : projectName(t.projectId), target: { section: "followups", id: t.id }, icon: ClipboardList });
+    });
+    const noteWs = (n: NonNullable<Source["workspaceNotes"]>[number]) => n.workspaceType ?? "BUSINESS";
+    const noteMatches = (n: NonNullable<Source["workspaceNotes"]>[number]) => (workspace === "ALL" || noteWs(n) === workspace) && has(n.title, n.body, n.category);
+    (data.workspaceNotes ?? []).filter(noteMatches).slice(0, 4).forEach(n => {
+      out.push({ key: `n${n.id}`, group: "یادداشت‌ها", title: n.title, sub: n.category, target: { section: "notes", id: n.id }, icon: StickyNote });
     });
     return out;
   }, [q, data, workspace]);

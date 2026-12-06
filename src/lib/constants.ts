@@ -20,6 +20,8 @@ export const WORKSPACE_ALL = "ALL" as const;
 export const WORKSPACE_FILTERS = [WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL] as const;
 export type WorkspaceFilter = (typeof WORKSPACE_FILTERS)[number];
 export const PERSONAL_CATEGORIES = ["خانواده", "سلامت", "مالی شخصی", "خانه", "یادگیری", "سفر", "متفرقه"] as const;
+/** Preset categories for owner workspace notes (AI should pick or create via create_note_category). */
+export const NOTE_CATEGORIES = ["خلاصه جلسات", "تصمیم‌ها", "ایده و طرح", "مرجع و دانش", "پیگیری داخلی", "یادآوری", "متفرقه"] as const;
 export const RECURRENCE_FREQS = ["daily", "weekly", "monthly", "yearly"] as const;
 export type RecurrenceFreq = (typeof RECURRENCE_FREQS)[number];
 export const INVOICE_KINDS = ["پیش‌فاکتور", "فاکتور"] as const;

@@ -1,11 +1,11 @@
 import { db } from "@/db";
-import { activities, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, payments, personalCategories, projects, receivedItems, timeEntries } from "@/db/schema";
+import { activities, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, noteCategories, payments, personalCategories, projects, receivedItems, timeEntries, workspaceNotes } from "@/db/schema";
 import { and, asc, desc, eq, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates";
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type RecurrenceFreq, type WorkspaceType } from "@/lib/constants";
+import { ACTIVITY_KINDS, FILE_CATEGORIES, NOTE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type RecurrenceFreq, type WorkspaceType } from "@/lib/constants";
 import { expandRecurringFollowups, iranianWeekday } from "@/lib/recurrence";
 import { isPersonalWorkspace } from "@/lib/workspace";
 function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>) {
@@ -25,7 +25,7 @@ function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>) {
 export function assertBusinessFollowup(row: { workspaceType?: string }) {
   if (isPersonalWorkspace(row.workspaceType)) throw new CrmError("این کار مربوط به فضای شخصی است.");
 }
-export { ACTIVITY_KINDS, FILE_CATEGORIES, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL };
+export { ACTIVITY_KINDS, FILE_CATEGORIES, NOTE_CATEGORIES, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL };
 
 export class CrmError extends Error {}
 
@@ -52,7 +52,7 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 export async function getAll(opts: { workspaceType?: WorkspaceType } = {}) {
   await expandRecurringFollowups();
   const followupWhere = opts.workspaceType ? and(isNull(followups.deletedAt), eq(followups.workspaceType, opts.workspaceType)) : isNull(followups.deletedAt);
-  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows, recurrenceRows, categoryRows] = await Promise.all([
+  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows, recurrenceRows, categoryRows, noteCategoryRows, workspaceNoteRows] = await Promise.all([
     db.select().from(companies).where(isNull(companies.deletedAt)).orderBy(asc(companies.name)),
     db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(asc(projects.id)),
     db.select().from(contacts).where(isNull(contacts.deletedAt)).orderBy(desc(contacts.createdAt), desc(contacts.id)),
@@ -62,8 +62,10 @@ export async function getAll(opts: { workspaceType?: WorkspaceType } = {}) {
     db.select().from(followupComments).innerJoin(followups, eq(followupComments.followupId, followups.id)).where(isNull(followups.deletedAt)).then(r => r.map(x => x.followup_comments)).then(r => r.sort((a, b) => +b.createdAt - +a.createdAt || b.id - a.id)),
     db.select().from(followupRecurrence),
     db.select().from(personalCategories).orderBy(asc(personalCategories.name)),
+    db.select().from(noteCategories).orderBy(asc(noteCategories.name)),
+    db.select().from(workspaceNotes).where(isNull(workspaceNotes.deletedAt)).orderBy(desc(workspaceNotes.pinned), desc(workspaceNotes.updatedAt), desc(workspaceNotes.id)),
   ]);
-  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows, personalCategories: categoryRows };
+  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows, personalCategories: categoryRows, noteCategories: noteCategoryRows, workspaceNotes: workspaceNoteRows };
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {
@@ -185,6 +187,103 @@ async function ensurePersonalCategory(name: string) {
   if (!n) return;
   const [existing] = await db.select({ id: personalCategories.id }).from(personalCategories).where(eq(personalCategories.name, n));
   if (!existing) await db.insert(personalCategories).values({ name: n });
+}
+
+export async function listNoteCategories() {
+  return db.select().from(noteCategories).orderBy(asc(noteCategories.name));
+}
+
+export async function createNoteCategory(input: Input) {
+  const name = text(input.name);
+  if (!name) throw new CrmError("نام دسته الزامی است.");
+  if (name.length > 80) throw new CrmError("نام دسته حداکثر ۸۰ کاراکتر است.");
+  const [existing] = await db.select().from(noteCategories).where(eq(noteCategories.name, name));
+  if (existing) return existing;
+  return one(db.insert(noteCategories).values({ name }).returning(), "افزودن دسته یادداشت ممکن نشد.");
+}
+
+async function ensureNoteCategory(name: string) {
+  const n = text(name);
+  if (!n) return;
+  const [existing] = await db.select({ id: noteCategories.id }).from(noteCategories).where(eq(noteCategories.name, n));
+  if (!existing) await db.insert(noteCategories).values({ name: n });
+}
+
+function applyWorkspaceNoteInvariants(v: Partial<typeof workspaceNotes.$inferInsert>) {
+  if (isPersonalWorkspace(v.workspaceType)) {
+    v.projectId = null;
+    v.companyId = null;
+  }
+}
+
+export type WorkspaceNoteFilter = { workspaceType?: WorkspaceType; category?: string; search?: string; projectId?: number; companyId?: number };
+
+export async function listWorkspaceNotes(filter: WorkspaceNoteFilter = {}) {
+  const conditions: SQL[] = [isNull(workspaceNotes.deletedAt)];
+  if (filter.workspaceType) conditions.push(eq(workspaceNotes.workspaceType, filter.workspaceType));
+  if (filter.category) conditions.push(eq(workspaceNotes.category, filter.category));
+  if (filter.projectId) conditions.push(eq(workspaceNotes.projectId, filter.projectId));
+  if (filter.companyId) conditions.push(eq(workspaceNotes.companyId, filter.companyId));
+  if (filter.search) {
+    const q = `%${filter.search}%`;
+    conditions.push(or(ilike(workspaceNotes.title, q), ilike(workspaceNotes.body, q), ilike(workspaceNotes.category, q))!);
+  }
+  return db.select().from(workspaceNotes).where(and(...conditions)).orderBy(desc(workspaceNotes.pinned), desc(workspaceNotes.updatedAt), desc(workspaceNotes.id));
+}
+
+function noteTitleFromInput(input: Input) {
+  const title = text(input.title);
+  if (title) return title;
+  const body = text(input.body);
+  if (!body) throw new CrmError("عنوان یا متن یادداشت الزامی است.");
+  const first = body.split(/\n/)[0]?.trim() || body.slice(0, 80);
+  return first.length > 120 ? `${first.slice(0, 117)}…` : first;
+}
+
+export async function createWorkspaceNote(input: Input) {
+  const title = noteTitleFromInput(input);
+  const body = text(input.body);
+  const workspaceType = oneOf(WORKSPACE_TYPES, input.workspaceType, WORKSPACE_BUSINESS);
+  const category = text(input.category) || "متفرقه";
+  const projectId = workspaceType === WORKSPACE_PERSONAL ? null : await projectRef(input.projectId, false);
+  const companyId = workspaceType === WORKSPACE_PERSONAL ? null : (Number(input.companyId) || null) || null;
+  const v: typeof workspaceNotes.$inferInsert = {
+    title,
+    body,
+    category,
+    workspaceType,
+    projectId,
+    companyId,
+    pinned: input.pinned === true || input.pinned === 1 || input.pinned === "1",
+    authorSource: text(input.authorSource) === "mcp" ? "mcp" : "owner",
+  };
+  applyWorkspaceNoteInvariants(v);
+  await ensureNoteCategory(v.category!);
+  return one(db.insert(workspaceNotes).values(v).returning(), "ثبت یادداشت ممکن نشد.");
+}
+
+export async function updateWorkspaceNote(id: number, input: Input) {
+  const [row] = await db.select().from(workspaceNotes).where(and(eq(workspaceNotes.id, id), isNull(workspaceNotes.deletedAt)));
+  if (!row) throw new CrmError("یادداشت پیدا نشد.");
+  const partial = Object.keys(input).some(k => input[k] !== undefined);
+  const v: Partial<typeof workspaceNotes.$inferInsert> = { updatedAt: new Date() };
+  if (!partial || has(input, "title")) v.title = text(input.title) || row.title;
+  if (!partial || has(input, "body")) v.body = has(input, "body") ? text(input.body) : row.body;
+  if (!partial || has(input, "category")) {
+    v.category = text(input.category) || row.category;
+    if (v.category) await ensureNoteCategory(v.category);
+  }
+  if (!partial || has(input, "workspaceType")) v.workspaceType = oneOf(WORKSPACE_TYPES, input.workspaceType, row.workspaceType as WorkspaceType);
+  if (!partial || has(input, "pinned")) v.pinned = input.pinned === true || input.pinned === 1 || input.pinned === "1";
+  if (!partial || has(input, "projectId") || input.projectId === null) v.projectId = await projectRef(input.projectId, false);
+  if (!partial || has(input, "companyId")) v.companyId = Number(input.companyId) || null;
+  if (has(input, "authorSource") && text(input.authorSource) === "mcp") v.authorSource = "mcp";
+  applyWorkspaceNoteInvariants({ ...row, ...v });
+  if (isPersonalWorkspace(v.workspaceType ?? row.workspaceType)) {
+    v.projectId = null;
+    v.companyId = null;
+  }
+  return one(db.update(workspaceNotes).set(v).where(eq(workspaceNotes.id, id)).returning(), "ذخیره یادداشت ممکن نشد.");
 }
 
 export async function listFollowupMigrationCandidates() {
@@ -532,7 +631,7 @@ export async function createFile(input: Input) {
   return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
-const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, followupComment: followupComments, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems };
+const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, followupComment: followupComments, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems, workspaceNote: workspaceNotes };
 export type Kind = keyof typeof tables;
 export async function remove(kind: Kind, id: number) {
   // Entities with a deletedAt column are soft-deleted through src/lib/deletion.ts (same rules as the MCP tools).

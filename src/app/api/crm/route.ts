@@ -56,6 +56,9 @@ export async function POST(request: NextRequest) {
     else if (action === "followup.recurrence.set") await crm.setFollowupRecurrence(Number(payload.templateFollowupId) || id, payload);
     else if (action === "followup.recurrence.remove") await crm.removeFollowupRecurrence(Number(payload.templateFollowupId) || id);
     else if (action === "personalCategory.create") return NextResponse.json({ success: true, category: await crm.createPersonalCategory(payload) });
+    else if (action === "noteCategory.create") return NextResponse.json({ success: true, category: await crm.createNoteCategory(payload) });
+    else if (action === "workspaceNote.create") return NextResponse.json({ success: true, note: await crm.createWorkspaceNote(payload) });
+    else if (action === "workspaceNote.update") return NextResponse.json({ success: true, note: await crm.updateWorkspaceNote(id, payload) });
     else if (action === "followupComment.create") await crm.addFollowupComment(Number(payload.followupId) || 0, payload);
     else if (action === "file.create") await crm.createFile(payload);
     else if (action === "seller.update") await accounting.updateSeller(payload);
@@ -69,7 +72,7 @@ export async function POST(request: NextRequest) {
     else if (action === "payment.create") await accounting.recordPayment(payload);
     else if (action === "payment.update") await accounting.updatePayment(id, payload);
     else if (action === "payment.delete") { const [p] = (await accounting.listPayments()).filter(x => x.id === id); await crm.remove("payment", id); await accounting.afterPaymentDeleted(p?.invoiceId ?? null); }
-    else if (verb === "delete" && kind in { timeEntry: 1, clientUser: 1, company: 1, project: 1, contact: 1, activity: 1, followup: 1, followupComment: 1, file: 1, invoice: 1, receivedItem: 1 }) await crm.remove(kind as crm.Kind, id);
+    else if (verb === "delete" && kind in { timeEntry: 1, clientUser: 1, company: 1, project: 1, contact: 1, activity: 1, followup: 1, followupComment: 1, file: 1, invoice: 1, receivedItem: 1, workspaceNote: 1 }) await crm.remove(kind as crm.Kind, id);
     else return NextResponse.json({ error: "درخواست نامعتبر است." }, { status: 400 });
 
     return NextResponse.json({ success: true });

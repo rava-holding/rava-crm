@@ -4,7 +4,7 @@ import { TaskConversation } from "@/components/TaskConversation";
 import { Loader } from "@/components/Loader";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
-import { Activity, ArrowLeft, Building2, Globe, MapPin, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, Clock3, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, PanelRightClose, PanelRightOpen, Pencil, Phone, PlugZap, Plus, Receipt, Search, Sparkles, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
+import { Activity, ArrowLeft, Building2, Globe, MapPin, ArrowRight, CalendarDays, Check, CheckCircle2, ClipboardList, Download, FileText, Clock3, FolderKanban, LayoutGrid, LogOut, Mail, Menu, MessageCircle, Paperclip, PanelRightClose, PanelRightOpen, Pencil, Phone, PlugZap, Plus, Receipt, Search, Sparkles, StickyNote, Trash2, UploadCloud, UsersRound, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -21,8 +21,9 @@ import { AccountingSection, CompanyAccountPanel, ContractPanel, ReceivedPanel, u
 import type { AccountingData } from "@/components/accounting-types";
 import type { ClientUser, ReportApproval, ReportComment, ReportEmail, TimeEntry } from "@/components/portal-types";
 import TaskSheet, { isSnoozed, type SheetTask } from "@/components/TaskSheet";
+import { NotesSection, type WorkspaceNoteRow } from "@/components/NotesSection";
 import { BRAND } from "@/lib/brand";
-import { PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceFilter, type WorkspaceType } from "@/lib/constants";
+import { NOTE_CATEGORIES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceFilter, type WorkspaceType } from "@/lib/constants";
 import { digits, formatDate, formatToday, relativeLabel, todayISO } from "@/lib/dates";
 
 type Company = { id: number; name: string; industry: string; phone: string; email: string; website: string; address: string; notes: string; monthlyCapHours: number | null; approvalNotRequired: boolean; legalName: string; nationalId: string; economicCode: string; registrationNo: string; postalCode: string; invoicePrefix: string; createdAt: string };
@@ -32,19 +33,20 @@ type ActivityItem = { id: number; projectId: number; kind: string; title: string
 type Followup = SheetTask;
 type StoredFile = { id: number; projectId: number; name: string; mime: string; category: string; createdAt: string };
 type FollowupComment = { id: number; followupId: number; body: string; createdAt: string };
-type Data = { followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
-type Section = "projects" | "companies" | "followups" | "hours" | "accounting" | "contacts" | "mcp";
+type NoteCategoryRow = { id: number; name: string };
+type Data = { followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; noteCategories: NoteCategoryRow[]; workspaceNotes: WorkspaceNoteRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
+type Section = "projects" | "companies" | "followups" | "notes" | "hours" | "accounting" | "contacts" | "mcp";
 type Modal = "time" | "clientUser" | "company" | "project" | "contact" | "activity" | "followup" | "file" | null;
 type FollowupRecurrence = { id: number; templateFollowupId: number; freq: string; interval: number; byWeekday: number[]; byJalaliDay: number; until: string; lastExpandedOn: string };
 type PersonalCategoryRow = { id: number; name: string };
-const empty: Data = { followupComments: [], followupRecurrences: [] as FollowupRecurrence[], personalCategories: [] as PersonalCategoryRow[], companies: [], projects: [], contacts: [], activities: [], followups: [], files: [], timeEntries: [], clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
+const empty: Data = { followupComments: [], followupRecurrences: [] as FollowupRecurrence[], personalCategories: [] as PersonalCategoryRow[], noteCategories: [] as NoteCategoryRow[], workspaceNotes: [] as WorkspaceNoteRow[], companies: [], projects: [], contacts: [], activities: [], followups: [], files: [], timeEntries: [], clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
 const colors = PROJECT_COLORS;
 const byDue = (a: Followup, b: Followup) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
 const taskWorkspace = (t: Followup) => (t.workspaceType ?? WORKSPACE_BUSINESS) as WorkspaceType;
 const isBiz = (t: Followup) => taskWorkspace(t) === WORKSPACE_BUSINESS;
 
 // The current page lives in the URL hash (#/projects/3) so refresh, back/forward and shared links keep the place.
-const SECTIONS: Section[] = ["projects", "companies", "followups", "hours", "accounting", "contacts", "mcp"];
+const SECTIONS: Section[] = ["projects", "companies", "followups", "notes", "hours", "accounting", "contacts", "mcp"];
 function parseHash(hash: string): { section: Section; id: number | null; sub: string } {
   const [, name, rawId, sub = ""] = hash.replace(/^#/, "").split("/");
   const section = SECTIONS.find(x => x === name) ?? "followups";
@@ -102,6 +104,7 @@ export default function HomePage() {
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState("");
   const personalCategoryNames = useMemo(() => data.personalCategories?.map(c => c.name) ?? [...PERSONAL_CATEGORIES], [data.personalCategories]);
+  const noteCategoryNames = useMemo(() => data.noteCategories?.map(c => c.name) ?? [...NOTE_CATEGORIES], [data.noteCategories]);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- restore workspace from localStorage
   useEffect(() => {
     const saved = localStorage.getItem("rava.workspace");
@@ -260,6 +263,7 @@ export default function HomePage() {
 
   const nav = [
     { key: "followups" as Section, label: followupsNavLabel, icon: ClipboardList, count: openFollowupsCount },
+    { key: "notes" as Section, label: "یادداشت‌ها", icon: StickyNote, count: data.workspaceNotes.filter(n => workspace === WORKSPACE_PERSONAL ? n.workspaceType === WORKSPACE_PERSONAL : workspace === WORKSPACE_BUSINESS ? (n.workspaceType ?? WORKSPACE_BUSINESS) === WORKSPACE_BUSINESS : true).length },
     { key: "projects" as Section, label: "پروژه‌ها", icon: FolderKanban, count: data.projects.length },
     { key: "companies" as Section, label: "شرکت‌ها", icon: Building2, count: data.companies.length },
     { key: "hours" as Section, label: "ساعت‌ها", icon: Clock3 },
@@ -331,7 +335,7 @@ export default function HomePage() {
     </aside></div>
 
     <main className="main-content">
-      <header className="topbar"><div className="topbar-right"><button ref={mobileMenuButton} type="button" className="icon-button mobile-trigger" aria-label="باز کردن منو" aria-controls="workspace-sidebar" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={21} /></button><span>فضای کاری</span><span className="crumb-separator">/</span><span>{workspaceCrumb}</span><span className="crumb-separator">/</span><strong>{selected ? selected.name : nav.find(n => n.key === section)?.label}</strong></div><GlobalSearch workspace={workspace} data={data} onPick={t => { if (t.section === "followups") { const task = data.followups.find(item => item.id === t.id); navigate("followups"); if (task) editFollowup(task); } else if (t.section === "contacts") navigate("contacts"); else go(t.section, t.id); setMobileMenu(false); }} /><div className="topbar-left"><span className="today"><CalendarDays size={16} /> {formatToday()}</span><ThemeToggle /></div></header>
+      <header className="topbar"><div className="topbar-right"><button ref={mobileMenuButton} type="button" className="icon-button mobile-trigger" aria-label="باز کردن منو" aria-controls="workspace-sidebar" aria-expanded={mobileMenu} onClick={() => setMobileMenu(true)}><Menu size={21} /></button><span>فضای کاری</span><span className="crumb-separator">/</span><span>{workspaceCrumb}</span><span className="crumb-separator">/</span><strong>{selected ? selected.name : nav.find(n => n.key === section)?.label}</strong></div><GlobalSearch workspace={workspace} data={data} onPick={t => { if (t.section === "followups") { const task = data.followups.find(item => item.id === t.id); navigate("followups"); if (task) editFollowup(task); } else if (t.section === "notes") navigate("notes"); else if (t.section === "contacts") navigate("contacts"); else go(t.section, t.id); setMobileMenu(false); }} /><div className="topbar-left"><span className="today"><CalendarDays size={16} /> {formatToday()}</span><ThemeToggle /></div></header>
       <div className="content-wrap">
         {error && <div className="error-banner"><span>{error}</span><button onClick={() => setError("")}><X size={16} /></button></div>}
         {loading ? <div className="loading-state"><Loader />در حال آماده‌سازی فضای کاری...</div> : selected ? <>
@@ -364,6 +368,7 @@ export default function HomePage() {
           </div></div>}
         </> : section === "companies" ? <><div className="page-heading"><div><div className="eyebrow">مشتری‌ها</div><h1>شرکت‌ها</h1><p>هر شرکت با همه‌ی پروژه‌ها، مخاطبین و پیگیری‌هایش.</p></div><button className="button-primary" onClick={() => openModal("company")}><Plus size={19} /> شرکت جدید</button></div><div className="list-toolbar contacts-toolbar"><div className="list-count">{digits(data.companies.length)} شرکت</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی شرکت..." value={search} onChange={e => setSearch(e.target.value)} /></div></div>{visibleCompanies.length ? <div className="contacts-grid">{visibleCompanies.map(c => <CompanyCard key={c.id} company={c} />)}</div> : <EmptyState icon={Building2} title="شرکتی پیدا نشد" text="شرکت جدید اضافه کنید یا عبارت جستجو را تغییر دهید." />}</>
         : section === "projects" ? <><div className="page-heading"><div><div className="eyebrow">مدیریت پروژه‌ها</div><h1>پروژه‌ها</h1><p>همه پروژه‌ها و مسیر پیشرفت‌شان، در یک جا.</p></div><button className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={19} /> پروژه جدید</button></div><div className="list-toolbar"><div className="filter-tabs">{["همه", "در حال انجام", "در انتظار", "تکمیل شده"].map(s => <button key={s} className={statusFilter === s ? "filter-active" : ""} onClick={() => setStatusFilter(s)}>{s}</button>)}</div><div className="search-box"><Search size={18} /><input placeholder="جستجوی پروژه..." value={search} onChange={e => setSearch(e.target.value)} /></div></div>{visibleProjects.length ? <div className="projects-grid all-projects">{visibleProjects.map(p => <ProjectCard key={p.id} project={p} />)}</div> : <EmptyState icon={FolderKanban} title="پروژه‌ای پیدا نشد" text="جستجو یا فیلتر را تغییر دهید، یا پروژه جدیدی بسازید." />}</>
+        : section === "notes" ? <NotesSection notes={data.workspaceNotes} noteCategoryNames={noteCategoryNames} workspace={workspace} projects={data.projects} companies={data.companies} act={action} />
         : section === "followups" ? <><div className="page-heading task-page-heading"><div><h1>{followupsNavLabel}</h1>{workspace === WORKSPACE_PERSONAL && migrationCandidates.length > 0 && <button type="button" className="inline-link" style={{ marginTop: 6, display: "block" }} onClick={() => setMigrationOpen(true)}>انتقال تسک‌های بدون مشتری ({digits(migrationCandidates.length)})</button>}</div><div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>{(workspace === WORKSPACE_PERSONAL || workspace === WORKSPACE_ALL) && <button type="button" className="button-secondary" onClick={() => setCategoriesOpen(true)}>دسته‌بندی‌ها</button>}{workspace === WORKSPACE_ALL && migrationCandidates.length > 0 && <button type="button" className="button-secondary" onClick={() => setMigrationOpen(true)}>انتقال یتیم‌ها ({digits(migrationCandidates.length)})</button>}<button className="button-primary" onClick={() => openModal("followup", { workspaceType: workspace === WORKSPACE_PERSONAL ? WORKSPACE_PERSONAL : WORKSPACE_BUSINESS })}><Plus size={19} /> {workspace === WORKSPACE_PERSONAL ? "کار شخصی" : "تسک جدید"}</button>{workspace === WORKSPACE_ALL && <button type="button" className="button-secondary" onClick={() => openModal("followup", { workspaceType: WORKSPACE_PERSONAL })}><Plus size={19} /> کار شخصی</button>}</div></div><TaskSheet mode={workspace === WORKSPACE_PERSONAL ? "personal" : workspace === WORKSPACE_ALL ? "all" : "business"} tasks={workspace === WORKSPACE_PERSONAL ? personalFollowups : workspace === WORKSPACE_ALL ? allFollowups : businessFollowups} projects={data.projects} companies={data.companies} comments={data.followupComments} personalCategoryNames={personalCategoryNames} act={action} onEdit={editFollowup} onRemove={t => remove("followup", t.id, t.title)} onOpenProject={viewProject} /></>
         : section === "accounting" ? <AccountingSection data={data} companies={data.companies} api={acc} />
         : section === "hours" ? <HoursSection entries={data.timeEntries} companies={data.companies} onAdd={() => newTime()} onEdit={editTime} onDelete={e => remove("timeEntry", e.id, `${e.person} · ${formatDate(e.workDate)}`)} />
