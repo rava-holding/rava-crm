@@ -5,7 +5,7 @@ import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates
 
 // Shared CRM operations used by both the web UI (/api/crm) and the MCP server.
 
-import { ACTIVITY_KINDS, FILE_CATEGORIES, NOTE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type RecurrenceFreq, type WorkspaceType } from "@/lib/constants";
+import { ACTIVITY_KINDS, FILE_CATEGORIES, NOTE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_ALL, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type RecurrenceFreq, type WorkspaceType } from "@/lib/constants";
 import { expandRecurringFollowups, iranianWeekday } from "@/lib/recurrence";
 import { isPersonalWorkspace } from "@/lib/workspace";
 function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>) {
@@ -94,7 +94,8 @@ export async function searchContacts(search = "") {
 }
 
 export type FollowupScope = "open" | "overdue" | "today" | "upcoming" | "done" | "all" | "my_day";
-export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean; workspaceType?: WorkspaceType; personalCategory?: string; expandRecurrence?: boolean };
+export type FollowupWorkspaceScope = WorkspaceType | typeof WORKSPACE_ALL;
+export type FollowupFilter = { projectId?: number; companyId?: number; parentId?: number; status?: string; includeSnoozed?: boolean; workspaceType?: FollowupWorkspaceScope; personalCategory?: string; expandRecurrence?: boolean };
 
 function passesMyDay(f: { myDayOn: string; dueDate: string; isDone: boolean; snoozedUntil: Date | null }, today: string, now: number) {
   if (f.isDone) return false;
@@ -111,7 +112,7 @@ export async function listFollowups(scope: FollowupScope = "open", projectId?: n
     .from(followups).leftJoin(projects, eq(followups.projectId, projects.id))
     .where(and(
       isNull(followups.deletedAt),
-      eq(followups.workspaceType, workspaceType),
+      workspaceType === WORKSPACE_ALL ? undefined : eq(followups.workspaceType, workspaceType),
       pid ? eq(followups.projectId, pid) : undefined,
       filter.parentId ? eq(followups.parentId, filter.parentId) : undefined,
       filter.personalCategory ? eq(followups.personalCategory, filter.personalCategory) : undefined,
@@ -147,7 +148,7 @@ function followupBuckets(open: Awaited<ReturnType<typeof listFollowups>>) {
   };
 }
 
-export async function overview(workspaceType?: WorkspaceType) {
+export async function overview(workspaceType?: FollowupWorkspaceScope) {
   const [all, openBusiness, openPersonal] = await Promise.all([
     db.select().from(projects).where(isNull(projects.deletedAt)),
     listFollowups("open", undefined, undefined, { workspaceType: WORKSPACE_BUSINESS }),
@@ -166,7 +167,7 @@ export async function overview(workspaceType?: WorkspaceType) {
     return rest;
   }
   if (workspaceType === WORKSPACE_PERSONAL) return { today, personal: base.personal };
-  return base;
+  return base; // omitted workspaceType or ALL → کار + شخصی
 }
 
 export async function listPersonalCategories() {

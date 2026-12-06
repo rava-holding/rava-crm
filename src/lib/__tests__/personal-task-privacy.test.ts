@@ -46,6 +46,15 @@ describe("personal workspace privacy", () => {
     expect(personalList.map(t => t.id)).toContain(personal.id);
   });
 
+  it("list_followups with workspaceType ALL includes both BUSINESS and PERSONAL", async () => {
+    const personal = (await rpc("create_followup", { title: SECRET_TITLE, workspaceType: "PERSONAL" })).json as { id: number };
+    const biz = (await rpc("create_followup", { title: "تسک کاری", projectId })).json as { id: number };
+    const all = (await rpc("list_followups", { scope: "all", workspaceType: "ALL" })).json as { id: number }[];
+    const ids = all.map(t => t.id);
+    expect(ids).toContain(personal.id);
+    expect(ids).toContain(biz.id);
+  });
+
   it("PERSONAL tasks never appear in client reports even if sharedWithClient is requested", async () => {
     await crm.createFollowup({ title: SECRET_TITLE, workspaceType: "PERSONAL", sharedWithClient: true });
     const biz = await crm.createFollowup({ title: "کار مشترک با کارفرما", projectId, sharedWithClient: true });

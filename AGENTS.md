@@ -23,7 +23,7 @@ The CRM has two owner workspaces on `followups`: **BUSINESS** (default) and **PE
 2. **PERSONAL invariants (server):** `projectId` and `companyId` must be null; `sharedWithClient` must be false; parent and child share the same `workspaceType`. Enforced via `applyPersonalInvariants()` in `src/lib/crm.ts`, `followupValues`, and DB CHECK constraints.
 3. **Never expose PERSONAL in client-facing channels:** client portal (`/api/client/*`), `sharedTasks`, `buildClientReport` / `getClientReport`, weekly/PDF reports, MCP report preview/send tools, company open-task SQL aggregates, or future client exports.
 4. **Enforce on the server** in `portal.ts` / `crm.ts`—UI filtering alone is insufficient. `listFollowups` defaults to `BUSINESS`.
-5. **Owner/admin + MCP** may read/write PERSONAL via admin API and MCP with `workspaceType: PERSONAL`. Omitting `workspaceType` on `list_followups` returns BUSINESS-only. Do not mention personal task titles in client emails or report drafts.
+5. **Owner/admin + MCP** may read/write PERSONAL via admin API and MCP with `workspaceType: PERSONAL`. Omitting `workspaceType` on `list_followups` returns BUSINESS-only; pass `workspaceType: ALL` for both workspaces (sidebar «همه»). Do not mention personal task titles in client emails or report drafts.
 6. **Global search:** In BUSINESS mode, PERSONAL titles must not appear (`GlobalSearch` + active workspace).
 7. **Logging:** Avoid logging full PERSONAL titles in shared production logs; prefer IDs where possible.
 8. **Accounting:** PERSONAL finance fields (Phase 2+) must never flow into `accounting.ts` or client money summaries.
