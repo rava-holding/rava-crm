@@ -134,7 +134,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
   }, [tasks, filter, now]);
   const { roots, children } = visibleHierarchy;
   const assignees = useMemo(() => personal ? [] : [...new Set(tasks.map(t => t.assignee).filter(Boolean))], [tasks, personal]);
-  const categories = useMemo(() => [...new Set([...PERSONAL_CATEGORIES, ...tasks.map(t => t.personalCategory).filter((c): c is string => !!c)])], [tasks]);
+  const categories = useMemo(() => [...new Set<string>([...PERSONAL_CATEGORIES, ...tasks.map(t => t.personalCategory).filter((c): c is string => !!c)])], [tasks]);
 
   const cmp = (a: SheetTask, b: SheetTask) => (PRIORITY_RANK[a.priority] ?? 2) - (PRIORITY_RANK[b.priority] ?? 2) || (a.dueDate || "9999").localeCompare(b.dueDate || "9999") || a.id - b.id;
   const sheetName = (t: SheetTask) => `${t.title} ${personal ? t.personalCategory ?? "" : `${comp(t.companyId)?.name ?? ""} ${proj(t.projectId)?.name ?? ""} ${t.assignee}`}`;
