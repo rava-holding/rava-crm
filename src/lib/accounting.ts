@@ -1,3 +1,4 @@
+import { safeExternalUrl } from "@/lib/url";
 import { db } from "@/db";
 import { companies, invoiceDeductions, invoiceLines, invoices, paymentMilestones, payments, projects, receivedItems, sellerProfile, type InvoiceParty } from "@/db/schema";
 import { and, asc, desc, eq, inArray, isNull, like } from "drizzle-orm";
@@ -386,6 +387,7 @@ async function receivedValues(input: Input, partial: boolean, existing?: typeof 
   if (!partial || has(input, "unitPrice")) v.unitPrice = amount(input.unitPrice, "قیمت واحد");
   if (!partial || has(input, "receivedOn")) v.receivedOn = date(input.receivedOn) || todayISO();
   for (const key of ["url", "note"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  if (v.url && !safeExternalUrl(v.url)) throw new CrmError("لینک محصول باید یک آدرس http یا https معتبر باشد.");
   return v;
 }
 export async function addReceivedItem(input: Input) {

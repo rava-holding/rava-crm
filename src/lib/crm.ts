@@ -9,6 +9,10 @@ import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates
 import { ACTIVITY_KINDS, FILE_CATEGORIES, NOTE_CATEGORIES, isTaskClosed, OWNER_SIDES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, PROJECT_STATUSES, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_ALL, WORKSPACE_TYPES, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type RecurrenceFreq, type WorkspaceType } from "@/lib/constants";
 import { expandRecurringFollowups, iranianWeekday } from "@/lib/recurrence";
 import { isPersonalWorkspace } from "@/lib/workspace";
+import { safeFilename } from "@/lib/request-security";
+import { safeExternalUrl } from "@/lib/url";
+import { validateDataUrl } from "@/lib/file-content";
+
 function matchesQuery(query: string | undefined, ...fields: (string | null | undefined)[]) {
   const needle = normalizeSearch(query ?? "");
   if (!needle) return true;
@@ -460,6 +464,7 @@ function companyValues(input: Input, partial: boolean) {
   if (!partial || has(input, "name")) { v.name = text(input.name); if (!v.name) throw new CrmError("نام شرکت الزامی است."); }
   for (const key of ["industry", "phone", "email", "website", "address", "notes"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
   for (const key of ["legalName", "nationalId", "economicCode", "registrationNo", "postalCode"] as const) if (!partial || has(input, key)) v[key] = text(input[key]);
+  if (v.website && !safeExternalUrl(v.website, true)) throw new CrmError("وب‌سایت باید یک آدرس http یا https معتبر باشد.");
   if (!partial || has(input, "invoicePrefix")) {
     v.invoicePrefix = text(input.invoicePrefix).toUpperCase();
     if (!/^[A-Z0-9]{0,8}$/.test(v.invoicePrefix)) throw new CrmError("پیشوند شمارهٔ فاکتور فقط حروف و ارقام لاتین (حداکثر ۸ کاراکتر) است، مثلاً AVK.");
@@ -745,10 +750,12 @@ export async function setFollowupDone(id: number, isDone: boolean) {
 export const MAX_FILE_DATA_URL = 7_000_000; // ~5MB file as base64
 export async function createFile(input: Input) {
   const projectId = (await projectRef(input.projectId, true))!;
-  const name = text(input.name), dataUrl = text(input.dataUrl);
-  if (!name || !dataUrl.startsWith("data:")) throw new CrmError("فایل نامعتبر است.");
+  const name = safeFilename(text(input.name)), dataUrl = text(input.dataUrl);
   if (dataUrl.length > MAX_FILE_DATA_URL) throw new CrmError("حجم فایل باید کمتر از ۵ مگابایت باشد.");
-  return one(db.insert(files).values({ projectId, name, mime: text(input.mime) || "application/octet-stream", dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
+  if (!name || !validateDataUrl(dataUrl, MAX_FILE_DATA_URL)) throw new CrmError("فایل نامعتبر است؛ داده باید یک data URL معتبر با base64 باشد.");
+  const mime = text(input.mime);
+  const safeMime = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+(?:;\s*charset=[a-z0-9-]+)?$/i.test(mime) ? mime : "application/octet-stream";
+  return one(db.insert(files).values({ projectId, name, mime: safeMime, dataUrl, category: oneOf(FILE_CATEGORIES, input.category, "فایل") }).returning(fileMeta), "ذخیره فایل ممکن نشد.");
 }
 
 const tables = { timeEntry: timeEntries, clientUser: clientUsers, company: companies, project: projects, contact: contacts, activity: activities, followup: followups, followupComment: followupComments, file: files, invoice: invoices, payment: payments, receivedItem: receivedItems, workspaceNote: workspaceNotes };

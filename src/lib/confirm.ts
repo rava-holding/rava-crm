@@ -32,12 +32,14 @@ export function signConfirm(tool: string, args: Record<string, unknown>) {
 export type ConfirmResult = "ok" | "invalid" | "expired" | "used";
 export async function verifyConfirm(tool: string, args: Record<string, unknown>, token: string): Promise<ConfirmResult> {
   const parts = token.split(".");
-  if (parts.length !== 2 || !parts[0] || !parts[1]) return "invalid";
+  if (parts.length !== 2 || token.length > 2048 || !parts[0] || !parts[1]) return "invalid";
   const [payload, sig] = parts;
+  if (!/^[A-Za-z0-9_-]+$/.test(payload) || !/^[A-Za-z0-9_-]{43}$/.test(sig)) return "invalid";
   const good = createHmac("sha256", key()).update(payload).digest("base64url");
   if (sig.length !== good.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return "invalid";
   let p: { tool: string; digest: string; exp: number; n: string };
   try { p = JSON.parse(Buffer.from(payload, "base64url").toString()); } catch { return "invalid"; }
+  if (!Number.isFinite(p.exp) || typeof p.n !== "string" || !/^[a-f0-9]{16}$/.test(p.n)) return "invalid";
   if (p.tool !== tool || p.digest !== argsDigest(args)) return "invalid";
   if (p.exp < Date.now()) return "expired";
   await db.delete(mcpConfirmUsed).where(lt(mcpConfirmUsed.expiresAt, new Date()));

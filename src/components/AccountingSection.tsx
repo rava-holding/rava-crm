@@ -9,6 +9,7 @@ import { crmAction, STATUS_CHIP, type AccountingData, type Invoice, type Payment
 import { INVOICE_STATUSES } from "@/lib/constants";
 import { digits, formatDate } from "@/lib/dates";
 import { formatRial, formatToman } from "@/lib/money";
+import { safeExternalUrl } from "@/lib/url";
 
 type Open =
   | { kind: "invoice"; invoice: Invoice | null; defaults?: { companyId?: number; projectId?: number } }
@@ -127,7 +128,7 @@ export function ReceivedTable({ items, api, showCompany = true }: { items: Recei
     {items.map(r => <tr key={r.id}><td>{formatDate(r.receivedOn)}</td>{showCompany && <td>{r.companyName}{r.projectName ? <small className="hours-company"> · {r.projectName}</small> : null}</td>}<td>{r.title}{r.note ? <small className="hours-company"> · {r.note}</small> : null}</td><td>{r.kind}</td><td className="cp-num">{digits(r.quantity)}</td><td className="cp-num">{formatRial(r.unitPrice)}</td><td className="cp-num">{formatRial(r.total)}</td>
       <td className="hours-actions">
         <div className="row-actions">
-          {r.url && <a className="icon-button tiny" aria-label="باز کردن لینک محصول" data-tip="لینک محصول" href={r.url} target="_blank" rel="noreferrer"><ExternalLink size={15} /></a>}
+          {safeExternalUrl(r.url) && <a className="icon-button tiny" aria-label="باز کردن لینک محصول" data-tip="لینک محصول" href={safeExternalUrl(r.url)!} target="_blank" rel="noopener noreferrer"><ExternalLink size={15} /></a>}
           <button type="button" className="icon-button tiny" aria-label={`ویرایش ${r.title}`} data-tip="ویرایش" onClick={() => api.received(r)}><Pencil size={15} /></button>
           <button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${r.title}`} data-tip="حذف" onClick={() => void api.removeReceived(r)}><Trash2 size={15} /></button>
         </div>

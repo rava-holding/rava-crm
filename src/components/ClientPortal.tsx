@@ -3,6 +3,7 @@
 import { TagChips } from "@/components/TagInput";
 import { Loader } from "@/components/Loader";
 import { Fragment, useCallback, useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import { BadgeCheck, CalendarDays, Check, CheckCircle2, ClipboardList, Clock3, LogOut, MessageSquare, Printer, RotateCcw, TriangleAlert, X } from "lucide-react";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { Logo } from "@/components/Logo";
@@ -24,6 +25,7 @@ type Report = {
 };
 
 export function ClientPortal({ companyId }: { companyId: number }) {
+  const router = useRouter();
   const [month, setMonth] = useState<string | undefined>();
   const [data, setData] = useState<Report | null>(null);
   const [refreshing, setRefreshing] = useState(false);
@@ -39,13 +41,13 @@ export function ClientPortal({ companyId }: { companyId: number }) {
     setRefreshing(true);
     try {
       const res = await fetch(`/api/client/report?companyId=${companyId}${m ? `&month=${m}` : ""}`, { cache: "no-store" });
-      if (res.status === 401) { window.location.href = "/client/login"; return; }
+      if (res.status === 401) { router.replace("/client/login"); return; }
       const json = await res.json();
       if (!res.ok) throw new Error(json.error || "خطا در دریافت گزارش");
       setData(json); setError("");
     } catch (e) { setError(e instanceof Error ? e.message : "خطا در دریافت گزارش"); }
     finally { setRefreshing(false); }
-  }, [companyId]);
+  }, [companyId, router]);
   // eslint-disable-next-line react-hooks/set-state-in-effect -- initial data fetch; state is set after the await
   useEffect(() => { load(month); }, [load, month]);
   useEffect(() => { if (toast) { const t = setTimeout(() => setToast(""), 3200); return () => clearTimeout(t); } }, [toast]);

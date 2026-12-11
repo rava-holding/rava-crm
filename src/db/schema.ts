@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { type AnyPgColumn, bigint, boolean, index, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
 const rial = (name: string) => bigint(name, { mode: "number" });
@@ -100,10 +100,13 @@ export const followups = pgTable("followups", {
   completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [
+  check("followups_workspace_type_check", sql`${t.workspaceType} in ('BUSINESS', 'PERSONAL')`),
+  check("followups_personal_invariants", sql`${t.workspaceType} <> 'PERSONAL' or (${t.projectId} is null and ${t.companyId} is null and ${t.sharedWithClient} = false)`),
+  check("followups_personal_finance_only", sql`${t.workspaceType} = 'PERSONAL' or (${t.personalAmountRial} is null and ${t.personalFinanceNote} = '')`),
   index("followups_project_idx").on(t.projectId).where(sql`deleted_at is null`),
   index("followups_company_idx").on(t.companyId).where(sql`deleted_at is null`),
   index("followups_parent_idx").on(t.parentId),
-  index("followups_workspace_idx").on(t.workspaceType, t.isDone, t.dueDate).where(sql`deleted_at is null`),
+  index("followups_workspace_open_idx").on(t.workspaceType, t.isDone, t.dueDate).where(sql`deleted_at is null`),
   index("followups_recurrence_rule_due_idx").on(t.recurrenceRuleId, t.dueDate).where(sql`deleted_at is null`),
 ]);
 
@@ -392,3 +395,22 @@ export const mcpConfirmUsed = pgTable("mcp_confirm_used", {
   nonce: text("nonce").primaryKey(),
   expiresAt: timestamp("expires_at").notNull(),
 });
+
+// Security state is shared across processes. Only random session IDs and hashed keys are stored.
+export const authSessions = pgTable("auth_sessions", {
+  id: text("id").primaryKey(),
+  kind: text("kind").notNull(),
+  subject: text("subject").notNull().default(""),
+  expiresAt: timestamp("expires_at").notNull(),
+}, t => [index("auth_sessions_expiry").on(t.expiresAt), index("auth_sessions_subject").on(t.kind, t.subject)]);
+
+export const securityNonces = pgTable("security_nonces", {
+  hash: text("hash").primaryKey(),
+  expiresAt: timestamp("expires_at").notNull(),
+}, t => [index("security_nonces_expiry").on(t.expiresAt)]);
+
+export const securityRateLimits = pgTable("security_rate_limits", {
+  key: text("key").primaryKey(),
+  hits: integer("hits").notNull().default(1),
+  resetAt: timestamp("reset_at").notNull(),
+}, t => [index("security_rate_limits_expiry").on(t.resetAt)]);

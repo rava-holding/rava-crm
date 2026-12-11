@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "@/db";
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, sql } from "drizzle-orm";
-import { activities, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
+import { activities, authSessions, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
 import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
 import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, jalaliMonthRange, monthLabel, normalizeMonth, parseDuration, periodRange, shiftMonth, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
@@ -217,39 +217,50 @@ export async function setPrimaryClientUser(companyId: number, userId: number) {
 
 /** Removes a client user's access; if they were the main recipient, the next user takes over. */
 export async function deleteClientUser(userId: number) {
-  const [user] = await db.delete(clientUsers).where(eq(clientUsers.id, userId)).returning();
-  if (user?.isPrimary) {
-    const [next] = await db.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.companyId, user.companyId)).orderBy(asc(clientUsers.id)).limit(1);
-    if (next) await db.update(clientUsers).set({ isPrimary: true }).where(eq(clientUsers.id, next.id));
-  }
+  await db.transaction(async tx => {
+    const [user] = await tx.delete(clientUsers).where(eq(clientUsers.id, userId)).returning();
+    if (!user) return;
+    if (user.isPrimary) {
+      const [next] = await tx.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.companyId, user.companyId)).orderBy(asc(clientUsers.id)).limit(1);
+      if (next) await tx.update(clientUsers).set({ isPrimary: true }).where(eq(clientUsers.id, next.id));
+    }
+    const remaining = await tx.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.email, user.email)).limit(1);
+    if (!remaining.length) await tx.delete(authSessions).where(and(eq(authSessions.kind, "client"), eq(authSessions.subject, user.email)));
+  });
 }
 
 const TOKEN_TTL_MS = 15 * 60_000;
 const MAX_LINKS_PER_HOUR = 5;
 
-/** Creates a one-time login token for a known client email; null (silently) when unknown or rate-limited. */
+/** Quotas are serialized per email to prevent parallel requests bypassing the hourly limit. */
 export async function createLoginToken(emailInput: unknown) {
   const email = text(emailInput).toLowerCase();
-  if (!EMAIL.test(email)) return null;
-  const [user] = await db.select().from(clientUsers).where(eq(clientUsers.email, email)).orderBy(asc(clientUsers.id)).limit(1);
-  if (!user) return null;
-  const ids = (await db.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.email, email))).map(r => r.id);
-  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(loginTokens)
-    .where(and(inArray(loginTokens.clientUserId, ids), gte(loginTokens.createdAt, new Date(Date.now() - 3_600_000))));
-  if (n >= MAX_LINKS_PER_HOUR) return null;
-  const token = randomBytes(32).toString("base64url");
-  await db.insert(loginTokens).values({ tokenHash: sha(token), clientUserId: user.id, expiresAt: new Date(Date.now() + TOKEN_TTL_MS) });
-  return { token, user };
+  if (!EMAIL.test(email) || email.length > 254) return null;
+  return db.transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`client-login:${email}`}))`);
+    const [user] = await tx.select().from(clientUsers).where(eq(clientUsers.email, email)).orderBy(asc(clientUsers.id)).limit(1);
+    if (!user) return null;
+    const ids = (await tx.select({ id: clientUsers.id }).from(clientUsers).where(eq(clientUsers.email, email))).map(r => r.id);
+    const [{ n }] = await tx.select({ n: sql<number>`count(*)::int` }).from(loginTokens)
+      .where(and(inArray(loginTokens.clientUserId, ids), gte(loginTokens.createdAt, new Date(Date.now() - 3_600_000))));
+    if (n >= MAX_LINKS_PER_HOUR) return null;
+    const token = randomBytes(32).toString("base64url");
+    await tx.insert(loginTokens).values({ tokenHash: sha(token), clientUserId: user.id, expiresAt: new Date(Date.now() + TOKEN_TTL_MS) });
+    return { token, user };
+  });
 }
 
-/** Marks the token used (atomically) and returns the client user, or null when invalid, expired or already used. */
+/** Marks the token used and updates login time in one transaction. */
 export async function consumeLoginToken(token: string) {
-  const [row] = await db.update(loginTokens).set({ usedAt: new Date() })
-    .where(and(eq(loginTokens.tokenHash, sha(token)), isNull(loginTokens.usedAt), gte(loginTokens.expiresAt, new Date())))
-    .returning({ clientUserId: loginTokens.clientUserId });
-  if (!row) return null;
-  const [user] = await db.update(clientUsers).set({ lastLoginAt: new Date() }).where(eq(clientUsers.id, row.clientUserId)).returning();
-  return user ?? null;
+  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  return db.transaction(async tx => {
+    const [row] = await tx.update(loginTokens).set({ usedAt: new Date() })
+      .where(and(eq(loginTokens.tokenHash, sha(token)), isNull(loginTokens.usedAt), gte(loginTokens.expiresAt, new Date())))
+      .returning({ clientUserId: loginTokens.clientUserId });
+    if (!row) return null;
+    const [user] = await tx.update(clientUsers).set({ lastLoginAt: new Date() }).where(eq(clientUsers.id, row.clientUserId)).returning();
+    return user ?? null;
+  });
 }
 
 /** Companies a client email may open. */
@@ -258,7 +269,9 @@ export async function clientCompanies(email: string) {
     .innerJoin(companies, eq(clientUsers.companyId, companies.id)).where(and(eq(clientUsers.email, email.toLowerCase()), isNull(companies.deletedAt))).orderBy(asc(companies.name));
 }
 async function clientUser(email: string, companyId: number) {
-  return one(db.select().from(clientUsers).where(and(eq(clientUsers.email, email.toLowerCase()), eq(clientUsers.companyId, companyId))), "به این شرکت دسترسی ندارید.");
+  return one(db.select({ user: clientUsers }).from(clientUsers).innerJoin(companies, eq(clientUsers.companyId, companies.id))
+    .where(and(eq(clientUsers.email, email.toLowerCase()), eq(clientUsers.companyId, companyId), isNull(companies.deletedAt)))
+    .then(rows => rows.map(r => r.user)), "به این شرکت دسترسی ندارید.");
 }
 
 /* ---------- report (shared by the client portal and the owner) ---------- */
@@ -292,12 +305,19 @@ async function sharedTasks(companyId: number) {
 }
 
 /** Everything a client may see for a company. Never returns team member identities, notes, contacts, amounts or non-shared tasks. */
+async function clientReportComments(companyId: number, month: string) {
+  const [comments, tasks, entries] = await Promise.all([listReportComments(companyId, month), sharedTasks(companyId), listTimeEntries({ companyId })]);
+  const taskIds = new Set(tasks.map(t => t.id));
+  const entryIds = new Set(entries.map(e => e.id));
+  return comments.filter(c => (!c.taskId || taskIds.has(c.taskId)) && (!c.entryId || entryIds.has(c.entryId)));
+}
+
 export async function getClientReport(email: string, companyId: number, month?: string) {
   const user = await clientUser(email, companyId);
   const summary = await getTimeSummary(companyId, month);
   const entries = (await listTimeEntries({ companyId, month: summary.month }))
     .map(e => ({ id: e.id, workDate: e.workDate, projectName: e.projectName, minutes: e.minutes, description: e.description, tags: e.tags }));
-  const [tasks, comments, approval] = await Promise.all([sharedTasks(companyId), listReportComments(companyId, summary.month), approvalFor(companyId, summary.month, summary.monthMinutes)]);
+  const [tasks, comments, approval] = await Promise.all([sharedTasks(companyId), clientReportComments(companyId, summary.month), approvalFor(companyId, summary.month, summary.monthMinutes)]);
   return {
     viewer: { name: user.name, email: user.email },
     company: summary.company,

@@ -13,8 +13,12 @@ const PUBLIC_APP_URL = "https://crm.hrcore.ir";
 const isLegacyUrl = (url: string) => /^https?:\/\/crm\.dailyrecipeboxx\.com(?=[:/]|$)/i.test(url);
 const isLocalUrl = (url: string) => /^https?:\/\/(localhost|127\.|0\.0\.0\.0|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|\[::1\])/i.test(url);
 export const appUrl = () => {
-  const configured = (process.env.APP_URL || "").trim().replace(/\/+$/, "");
-  return configured && !isLocalUrl(configured) && !isLegacyUrl(configured) ? configured : PUBLIC_APP_URL;
+  const configured = (process.env.APP_URL || "").trim();
+  try {
+    const url = new URL(configured);
+    if (url.protocol === "https:" && !url.username && !url.password && !url.search && !url.hash && !isLocalUrl(url.origin) && !isLegacyUrl(url.origin)) return url.origin;
+  } catch { /* invalid APP_URL falls back to the canonical public URL */ }
+  return PUBLIC_APP_URL;
 };
 export const ownerEmail = () => process.env.OWNER_EMAIL || process.env.SMTP_USER || "";
 

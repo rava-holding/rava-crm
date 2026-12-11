@@ -27,8 +27,15 @@ export type FileContent =
   | { kind: "image"; base64: string; mime: string }
   | { kind: "unsupported"; reason: string };
 
+export function validateDataUrl(dataUrl: string, max = 7_000_000) {
+  if (dataUrl.length > max || dataUrl.length < 10) return false;
+  const match = /^data:([a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+)?(?:;charset=[a-z0-9-]+)?;base64,([A-Za-z0-9+/]+={0,2})$/i.exec(dataUrl);
+  return !!match && (match[2].includes("=") ? match[2].length % 4 === 0 : match[2].length % 4 !== 1);
+}
+
 function decode(dataUrl: string) {
   const comma = dataUrl.indexOf(",");
+  if (comma < 0 || !dataUrl.startsWith("data:")) throw new Error("Invalid data URL");
   const header = dataUrl.slice(5, comma);
   const payload = dataUrl.slice(comma + 1);
   return header.endsWith(";base64") ? Buffer.from(payload, "base64") : Buffer.from(decodeURIComponent(payload), "utf8");
