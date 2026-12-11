@@ -127,6 +127,13 @@
       "when": 1796551000000,
       "tag": "0017_personal_categories",
       "breakpoints": true
+    },
+    {
+      "idx": 18,
+      "version": "7",
+      "when": 1796552000000,
+      "tag": "0018_workspace_notes",
+      "breakpoints": true
     }
   ]
 }

@@ -31,8 +31,9 @@ export function signConfirm(tool: string, args: Record<string, unknown>) {
 
 export type ConfirmResult = "ok" | "invalid" | "expired" | "used";
 export async function verifyConfirm(tool: string, args: Record<string, unknown>, token: string): Promise<ConfirmResult> {
-  const [payload, sig] = token.split(".");
-  if (!payload || !sig) return "invalid";
+  const parts = token.split(".");
+  if (parts.length !== 2 || !parts[0] || !parts[1]) return "invalid";
+  const [payload, sig] = parts;
   const good = createHmac("sha256", key()).update(payload).digest("base64url");
   if (sig.length !== good.length || !timingSafeEqual(Buffer.from(sig), Buffer.from(good))) return "invalid";
   let p: { tool: string; digest: string; exp: number; n: string };

@@ -5,7 +5,7 @@ Whenever a new feature, entity, field or capability is added to the web app, add
 - Read access (list/get) and create/update tools in `src/lib/mcp.ts`, backed by the shared functions in `src/lib/crm.ts` (never duplicate DB logic in the MCP layer).
 - Update the server `instructions` string in `src/lib/mcp.ts` so AI clients know the feature exists and how to use it.
 - New date fields accept Jalali or Gregorian via `normalizeDate`; results get `*Jalali` fields via `withJalali`.
-- Deleting: the 10 `delete_*` MCP tools are soft deletes (`deletedAt`) with a two-step `confirm_token` (`src/lib/confirm.ts`), rules in `src/lib/deletion.ts` and an `audit_log` row. A new entity that can be deleted needs a `deletedAt` column, a filter in every read, and a case in `planDelete`. Run `npm test` (needs a local Postgres test DB, see `vitest.config.mts`).
+- Deleting: the 11 `delete_*` MCP tools are soft deletes (plus `delete_followup_comment` for hard-deleting internal comments with `confirm_token`) (`deletedAt`) with a two-step `confirm_token` (`src/lib/confirm.ts`), rules in `src/lib/deletion.ts` and an `audit_log` row. A new entity that can be deleted needs a `deletedAt` column, a filter in every read, and a case in `planDelete`. Run `npm test` (needs a local Postgres test DB, see `vitest.config.mts`).
 - Update the MCP page examples/steps (`src/components/McpSection.tsx`) when the feature changes how people use the AI.
 - Test the new tools with real JSON-RPC calls before deploying.
 

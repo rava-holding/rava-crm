@@ -72,7 +72,7 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
       const [f] = await db.select().from(followups).where(and(eq(followups.id, id), isNull(followups.deletedAt)));
       if (!f) throw notFound;
       blockers(`تسک «${f.title}»`, [["زیرتسک", await count(followups, and(eq(followups.parentId, id), isNull(followups.deletedAt)))]]);
-      return { kind, id, snapshot: f, summary: { id, type: LABEL[kind], title: f.title, isDone: f.isDone, dueDate: f.dueDate, dueDateJalali: jalali(f.dueDate), sharedWithClient: f.sharedWithClient, ...(await projectInfo(f.projectId)) } };
+      return { kind, id, snapshot: f, summary: { id, type: LABEL[kind], title: f.title, workspaceType: f.workspaceType, isDone: f.isDone, dueDate: f.dueDate, dueDateJalali: jalali(f.dueDate), sharedWithClient: f.sharedWithClient, ...(await projectInfo(f.projectId)) } };
     }
     case "contact": {
       const [c] = await db.select().from(contacts).where(and(eq(contacts.id, id), isNull(contacts.deletedAt)));
@@ -115,6 +115,7 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
         ["مخاطب", await count(contacts, and(eq(contacts.projectId, id), isNull(contacts.deletedAt)))],
         ["پرداخت", await count(payments, and(eq(payments.projectId, id), isNull(payments.deletedAt)))],
         ["کالای دریافتی", await count(receivedItems, and(eq(receivedItems.projectId, id), isNull(receivedItems.deletedAt)))],
+        ["یادداشت فضای کاری", await count(workspaceNotes, and(eq(workspaceNotes.projectId, id), isNull(workspaceNotes.deletedAt)))],
       ]);
       return { kind, id, snapshot: p, summary: { id, type: LABEL[kind], title: p.name, status: p.status, createdAtJalali: jalali(p.createdAt), project: p.name, company: await companyName(p.companyId) } };
     }
@@ -127,6 +128,8 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
         ["فاکتور", await count(invoices, and(eq(invoices.companyId, id), isNull(invoices.deletedAt)))],
         ["پرداخت", await count(payments, and(eq(payments.companyId, id), isNull(payments.deletedAt)))],
         ["کالای دریافتی", await count(receivedItems, and(eq(receivedItems.companyId, id), isNull(receivedItems.deletedAt)))],
+        ["پیگیری مستقیم", await count(followups, and(eq(followups.companyId, id), isNull(followups.projectId), isNull(followups.deletedAt)))],
+        ["یادداشت فضای کاری", await count(workspaceNotes, and(eq(workspaceNotes.companyId, id), isNull(workspaceNotes.deletedAt)))],
       ]);
       return { kind, id, snapshot: c, summary: { id, type: LABEL[kind], title: c.name, createdAtJalali: jalali(c.createdAt), company: c.name } };
     }

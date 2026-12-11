@@ -35,7 +35,9 @@ export function addDaysISO(days: number) {
 /** "1405-08-04" (Latin digits), handy for AI clients. */
 export function toJalaliISO(date: string | Date | null | undefined) {
   if (!date) return "";
-  const parts = jalaliParts.formatToParts(typeof date === "string" ? toDate(date) : date);
+  const parsed = typeof date === "string" ? toDate(date) : date;
+  if (Number.isNaN(parsed.getTime())) return "";
+  const parts = jalaliParts.formatToParts(parsed);
   const get = (type: string) => parts.find(p => p.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")}`;
 }
@@ -58,21 +60,41 @@ export function relativeLabel(date: string) {
   return formatDate(date);
 }
 
-const toLatinDigits = (s: string) => s.replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+export const toLatinDigits = (s: string) => s.replace(/[۰-۹]/g, d => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d))).replace(/[٠-٩]/g, d => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+
+/**
+ * Normalizes a Jalali month key ("YYYY-MM" or "YYYY/MM", Latin/Persian/Arabic digits, month 01..12).
+ * Returns "" for empty input and null when invalid.
+ */
+export function normalizeMonth(input: unknown): string | null {
+  if (input === undefined || input === null) return "";
+  if (typeof input !== "string" || !input.trim()) return "";
+  const m = toLatinDigits(input.trim()).match(/^(\d{4})[-/](\d{1,2})$/);
+  if (!m) return null;
+  const month = Number(m[2]);
+  if (month < 1 || month > 12) return null;
+  return `${m[1]}-${String(month).padStart(2, "0")}`;
+}
 
 /**
  * Accepts "YYYY-MM-DD" in either calendar (Jalali when the year is below 1700,
  * "/" also allowed, Persian digits allowed) and returns Gregorian "YYYY-MM-DD".
+ * Rejects nonexistent calendar dates (e.g. 2026-02-31 or 1405-07-31) and trailing garbage.
  * Returns "" for empty input and null when it cannot be parsed.
  */
 export function normalizeDate(input: unknown): string | null {
   if (typeof input !== "string" || !input.trim()) return "";
-  const m = toLatinDigits(input.trim()).match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  const m = toLatinDigits(input.trim()).match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/);
   if (!m) return null;
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
   if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
-  if (y >= 1700) return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  if (y >= 1700) {
+    const check = new Date(Date.UTC(y, mo - 1, d));
+    if (check.getUTCFullYear() !== y || check.getUTCMonth() !== mo - 1 || check.getUTCDate() !== d) return null;
+    return `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+  }
   const obj = new DateObject({ calendar: persian, year: y, month: mo, day: d });
+  if (obj.year !== y || obj.month.number !== mo || obj.day !== d) return null;
   return obj.convert(gregorian).format("YYYY-MM-DD");
 }
 
