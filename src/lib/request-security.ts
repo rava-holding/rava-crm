@@ -19,21 +19,40 @@ export function cookieValue(request: Request, name: string) {
   return undefined;
 }
 
-/** A browser-controlled Origin must match this request or the configured public origin. CLI requests need no Origin. */
-export function sameOrigin(request: Request) {
-  if (request.headers.get("sec-fetch-site") === "cross-site") return false;
-  const origin = request.headers.get("origin");
-  if (!origin) return true;
-  if (origin === "null") return false;
+function appHost() {
+  if (!process.env.APP_URL) return null;
+  try { return new URL(process.env.APP_URL).host; } catch { return null; }
+}
+
+function refererMatchesApp(request: Request) {
+  const host = appHost();
+  const referer = request.headers.get("referer");
+  if (!host || !referer) return false;
+  try { return new URL(referer).host === host; } catch { return false; }
+}
+
+function originMatchesApp(request: Request, origin: string) {
   try {
     const source = new URL(origin);
     if (source.protocol !== "https:" && source.protocol !== "http:") return false;
-    const configured = process.env.APP_URL ? new URL(process.env.APP_URL) : null;
+    const host = appHost();
+    if (host && source.host === host) return true;
     const url = new URL(request.url);
-    const host = request.headers.get("host") ?? url.host;
-    if (configured?.origin === source.origin) return true;
-    return source.host === host && (source.protocol === url.protocol || source.protocol === "https:");
+    const reqHost = (request.headers.get("host") ?? url.host).split(",")[0]?.trim() ?? url.host;
+    const bareHost = reqHost.includes(":") ? reqHost.slice(0, reqHost.indexOf(":")) : reqHost;
+    return source.host === bareHost && (source.protocol === url.protocol || source.protocol === "https:");
   } catch { return false; }
+}
+
+/** A browser-controlled Origin must match this request or the configured public origin. CLI requests need no Origin. */
+export function sameOrigin(request: Request) {
+  const origin = request.headers.get("origin");
+  const fetchSite = request.headers.get("sec-fetch-site");
+  // Classic HTML form posts (login) may omit Origin, send Origin: null, or mark Sec-Fetch-Site: cross-site while Referer stays on-app.
+  if (request.method === "POST" && refererMatchesApp(request)) return true;
+  if (!origin) return fetchSite !== "cross-site";
+  if (origin === "null") return false;
+  return originMatchesApp(request, origin);
 }
 
 export function crossOriginResponse(request: Request) {
