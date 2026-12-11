@@ -167,7 +167,7 @@ export async function createInvoice(input: Input) {
     const { company, projectId, milestoneId } = await invoiceRefs(tx, input);
     const [row] = await tx.insert(invoices).values({
       number: await nextNumber(tx, company.invoicePrefix, issueDate), kind: oneOf(INVOICE_KINDS, input.kind, "پیش‌فاکتور"), status: DRAFT,
-      companyId: company.id, projectId, milestoneId, issueDate, validDays: Math.max(0, Math.round(number(input.validDays ?? 15))) || 15,
+      companyId: company.id, projectId, milestoneId, issueDate, validDays: has(input, "validDays") && text(input.validDays) !== "" ? Math.max(0, Math.round(number(input.validDays))) : 15,
       title: text(input.title), notes: text(input.notes),
     }).returning({ id: invoices.id });
     await tx.insert(invoiceLines).values(lines.map(l => ({ ...l, invoiceId: row.id })));
@@ -206,13 +206,18 @@ export async function createInvoiceFromMilestone(milestoneId: number, input: Inp
  */
 export async function updateInvoice(id: number, input: Input) {
   const inv = await one(db.select().from(invoices).where(and(eq(invoices.id, id), isNull(invoices.deletedAt))), "فاکتور پیدا نشد.");
-  const contentKeys = ["kind", "companyId", "projectId", "milestoneId", "issueDate", "validDays", "title", "notes", "lines", "deductions"].filter(k => has(input, k));
+  const hasRefKey = (k: "companyId" | "projectId" | "milestoneId") => has(input, k) || input[k] === null;
+  const contentKeys = ["kind", "companyId", "projectId", "milestoneId", "issueDate", "validDays", "title", "notes", "lines", "deductions"].filter(k => has(input, k) || ((k === "projectId" || k === "milestoneId") && input[k] === null));
   if (contentKeys.length) {
     if (inv.status !== DRAFT) throw new CrmError("فاکتور صادرشده قابل ویرایش نیست؛ فقط وضعیتش تغییر می‌کند. برای اصلاح، آن را باطل کنید و فاکتور تازه بسازید.");
     await db.transaction(async tx => {
       const v: Partial<typeof invoices.$inferInsert> = { updatedAt: new Date() };
-      if (has(input, "companyId") || has(input, "projectId") || has(input, "milestoneId")) {
-        const refs = await invoiceRefs(tx, { companyId: input.companyId ?? inv.companyId, projectId: has(input, "projectId") ? input.projectId : inv.projectId, milestoneId: has(input, "milestoneId") ? input.milestoneId : inv.milestoneId });
+      if (hasRefKey("companyId") || hasRefKey("projectId") || hasRefKey("milestoneId")) {
+        const refs = await invoiceRefs(tx, {
+          companyId: has(input, "companyId") ? input.companyId : inv.companyId,
+          projectId: hasRefKey("projectId") ? input.projectId : inv.projectId,
+          milestoneId: hasRefKey("milestoneId") ? input.milestoneId : inv.milestoneId,
+        });
         Object.assign(v, { companyId: refs.company.id, projectId: refs.projectId, milestoneId: refs.milestoneId });
       }
       if (has(input, "kind")) v.kind = oneOf(INVOICE_KINDS, input.kind, "پیش‌فاکتور");
@@ -293,15 +298,21 @@ export async function getInvoice(id: number) {
 
 /* ---------- payments ---------- */
 
-async function paymentValues(input: Input, partial: boolean) {
+async function paymentValues(input: Input, partial: boolean, existing?: typeof payments.$inferSelect) {
   const v: Partial<typeof payments.$inferInsert> = {};
-  if (!partial || has(input, "invoiceId") || has(input, "projectId") || has(input, "companyId")) {
-    const invoiceId = number(input.invoiceId) || null;
+  const invoiceMentioned = has(input, "invoiceId") || input.invoiceId === null;
+  const projectMentioned = has(input, "projectId") || input.projectId === null;
+  const companyMentioned = has(input, "companyId");
+  if (!partial || invoiceMentioned || projectMentioned || companyMentioned) {
+    const rawInvoiceId = invoiceMentioned ? input.invoiceId : existing?.invoiceId;
+    const invoiceId = number(rawInvoiceId) || null;
     const inv = invoiceId ? await one(db.select().from(invoices).where(and(eq(invoices.id, invoiceId), isNull(invoices.deletedAt))), "فاکتور پیدا نشد.") : null;
-    const projectId = number(input.projectId) || inv?.projectId || null;
+    const projectId = projectMentioned ? (number(input.projectId) || null) : (invoiceMentioned ? (inv?.projectId ?? null) : (existing?.projectId ?? inv?.projectId ?? null));
     const project = projectId ? await one(db.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.") : null;
-    const companyId = number(input.companyId) || inv?.companyId || project?.companyId || 0;
+    const companyId = companyMentioned ? (number(input.companyId) || 0) : (inv?.companyId || project?.companyId || existing?.companyId || 0);
     if (!companyId) throw new CrmError("شرکت پرداخت‌کننده را مشخص کنید.");
+    await one(db.select({ id: companies.id }).from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
+    if (project && project.companyId !== companyId) throw new CrmError("پروژه متعلق به این شرکت نیست.");
     if (inv && inv.companyId !== companyId) throw new CrmError("فاکتور متعلق به این شرکت نیست.");
     if (inv?.status === VOID) throw new CrmError("برای فاکتور باطل‌شده نمی‌توان پرداخت ثبت کرد.");
     Object.assign(v, { companyId, projectId, invoiceId });
@@ -329,7 +340,9 @@ export async function recordPayment(input: Input) {
 }
 export async function updatePayment(id: number, input: Input) {
   const before = await one(db.select().from(payments).where(and(eq(payments.id, id), isNull(payments.deletedAt))), "پرداخت پیدا نشد.");
-  const row = await one(db.update(payments).set(await paymentValues(input, true)).where(eq(payments.id, id)).returning(), "پرداخت پیدا نشد.");
+  const values = await paymentValues(input, true, before);
+  if (!Object.keys(values).length) return before;
+  const row = await one(db.update(payments).set(values).where(and(eq(payments.id, id), isNull(payments.deletedAt))).returning(), "پرداخت پیدا نشد.");
   await syncPaidStatus(before.invoiceId);
   if (row.invoiceId !== before.invoiceId) await syncPaidStatus(row.invoiceId);
   return row;
@@ -349,12 +362,14 @@ export async function listPayments(filter: { companyId?: number; projectId?: num
 
 /* ---------- received goods & services (barter) ---------- */
 
-async function receivedValues(input: Input, partial: boolean) {
+async function receivedValues(input: Input, partial: boolean, existing?: typeof receivedItems.$inferSelect) {
   const v: Partial<typeof receivedItems.$inferInsert> = {};
-  if (!partial || has(input, "companyId") || has(input, "projectId")) {
-    const projectId = number(input.projectId) || null;
+  const projectMentioned = has(input, "projectId") || input.projectId === null;
+  const companyMentioned = has(input, "companyId");
+  if (!partial || companyMentioned || projectMentioned) {
+    const projectId = projectMentioned ? (number(input.projectId) || null) : (existing?.projectId ?? null);
     const project = projectId ? await one(db.select().from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.") : null;
-    const companyId = number(input.companyId) || project?.companyId || 0;
+    const companyId = companyMentioned ? (number(input.companyId) || 0) : (project?.companyId || existing?.companyId || 0);
     if (!companyId) throw new CrmError("شرکت طرف تهاتر را مشخص کنید.");
     await one(db.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
     if (project && project.companyId !== companyId) throw new CrmError("پروژه متعلق به این شرکت نیست.");
@@ -372,7 +387,10 @@ export async function addReceivedItem(input: Input) {
   return one(db.insert(receivedItems).values(await receivedValues(input, false) as typeof receivedItems.$inferInsert).returning(), "ثبت ممکن نشد.");
 }
 export async function updateReceivedItem(id: number, input: Input) {
-  return one(db.update(receivedItems).set(await receivedValues(input, true)).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))).returning(), "مورد پیدا نشد.");
+  const before = await one(db.select().from(receivedItems).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))), "مورد پیدا نشد.");
+  const values = await receivedValues(input, true, before);
+  if (!Object.keys(values).length) return before;
+  return one(db.update(receivedItems).set(values).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))).returning(), "مورد پیدا نشد.");
 }
 export async function listReceivedItems(filter: { companyId?: number; projectId?: number } = {}) {
   const c = [isNull(receivedItems.deletedAt)];

@@ -9,3 +9,5 @@ out/
 next-env.d.ts
 .DS_Store
 deploy.env
+deliverables/
+public/deliverables/

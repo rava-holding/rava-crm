@@ -56,6 +56,10 @@ const examples = [
   "از «شرکت» امروز ۱۳۸ میلیون تومان بابت پیش‌فاکتور «...» واریز شد؛ ثبتش کن.",
   "مانده‌ی حساب همه‌ی مشتری‌ها رو بگو: کی چقدر باید بده؟",
   "فایل قرارداد «~/Documents/....pdf» رو با دسته‌ی «قرارداد» به پروژه‌ی «...» پیوست کن و هش‌ش رو چک کن.",
+  "یه یادداشت داخلی با دستهٔ «تصمیم‌ها» برای این جلسه ثبت کن و پینش کن.",
+  "توی کل مدیریت فروش دنبال «قرارداد» بگرد (شرکت‌ها، پروژه‌ها، تسک‌ها و یادداشت‌ها).",
+  "ساعت‌های ثبت‌شدهٔ بین ۱۴۰۵-۰۸-۰۱ تا ۱۴۰۵-۰۸-۱۵ رو به تفکیک برچسب بیار.",
+  "فهرست آخرین رکوردهای حذف‌شده در گزارش ممیزی (audit log) رو نشون بده.",
 ];
 
 export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
@@ -82,11 +86,15 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
   if (token === null) return <div className="loading-state"><Loader />در حال آماده‌سازی…</div>;
   if (!token) return <div className="error-banner" role="alert"><span className="error-banner-text"><TriangleAlert size={16} aria-hidden="true" />MCP_TOKEN روی سرور تنظیم نشده است.</span></div>;
 
+  const maskToken = (t: string) => (t.length > 10 ? `${t.slice(0, 4)}${"•".repeat(16)}${t.slice(-4)}` : "•".repeat(16));
+  const maskedToken = maskToken(token);
   const url = `${origin}/api/mcp/${token}`;
-  const masked = `${origin}/api/mcp/${token.slice(0, 4)}${"•".repeat(16)}${token.slice(-4)}`;
+  const bearerUrl = `${origin}/api/mcp`;
+  const masked = `${origin}/api/mcp/${maskedToken}`;
   const isLocal = /localhost|127\.0\.0\.1/.test(origin);
   const claudeCode = `claude mcp add --transport http --scope user ${SERVER_NAME} ${url}`;
   const jsonConfig = JSON.stringify({ mcpServers: { [SERVER_NAME]: { type: "http", url } } }, null, 2);
+  const bearerJsonConfig = JSON.stringify({ mcpServers: { [SERVER_NAME]: { type: "http", url: bearerUrl, headers: { Authorization: `Bearer ${token}` } } } }, null, 2);
   const agentPrompt = `می‌خواهم به CRM شخصی‌ام («${BRAND.name}») از طریق MCP وصل شوی.
 
 مشخصات سرور MCP:
@@ -102,18 +110,59 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
 بعد از اتصال، ابزار crm_overview را صدا بزن و خلاصه‌ی وضعیت پروژه‌ها و پیگیری‌ها را به فارسی و با تاریخ شمسی به من بگو.
 این آدرس محرمانه است؛ آن را جایی منتشر نکن.`;
 
+  function parseMcpBody(raw: string) {
+    const dataLine = raw.split("\n").map(l => l.trim()).filter(l => l.startsWith("data:")).pop();
+    return JSON.parse(dataLine ? dataLine.slice(5).trim() : raw);
+  }
+
   async function runTest() {
     setTest({ state: "running" });
+    const startedAt = performance.now();
+    const headers = {
+      "Content-Type": "application/json",
+      Accept: "application/json, text/event-stream",
+      Authorization: `Bearer ${token}`,
+      "MCP-Protocol-Version": "2025-06-18",
+    };
     try {
-      const res = await fetch(`/api/mcp/${token}`, {
+      const initRes = await fetch("/api/mcp", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", "MCP-Protocol-Version": "2025-06-18" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        headers,
+        cache: "no-store",
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "initialize",
+          params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "rava-crm-self-test", version: "1.0.0" } },
+        }),
       });
-      const body = await res.text();
-      const json = JSON.parse(body.split("\n").find(l => l.startsWith("data: "))?.slice(6) ?? body);
-      const count = json.result?.tools?.length ?? 0;
-      setTest(count ? { state: "ok", text: `اتصال سالم است · ${count.toLocaleString("fa-IR")} ابزار فعال` } : { state: "fail", text: "پاسخ نامعتبر از سرور" });
+      if (!initRes.ok) {
+        setTest({ state: "fail", text: `خطا در handshake اتصال (HTTP ${initRes.status})` });
+        return;
+      }
+      const initJson = parseMcpBody(await initRes.text());
+      if (initJson.error) {
+        setTest({ state: "fail", text: `خطای پروتکل: ${initJson.error.message || "نامشخص"}` });
+        return;
+      }
+      const sessionId = initRes.headers.get("mcp-session-id");
+      const listRes = await fetch("/api/mcp", {
+        method: "POST",
+        headers: sessionId ? { ...headers, "mcp-session-id": sessionId } : headers,
+        cache: "no-store",
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }),
+      });
+      if (!listRes.ok) {
+        setTest({ state: "fail", text: `دریافت فهرست ابزارها ناموفق بود (HTTP ${listRes.status})` });
+        return;
+      }
+      const listJson = parseMcpBody(await listRes.text());
+      const count = listJson.result?.tools?.length ?? 0;
+      const version = initJson.result?.serverInfo?.version ? ` · نسخهٔ ${initJson.result.serverInfo.version}` : "";
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startedAt));
+      setTest(count
+        ? { state: "ok", text: `اتصال سالم است${version} · ${count.toLocaleString("fa-IR")} ابزار فعال · ${elapsedMs.toLocaleString("fa-IR")} میلی‌ثانیه` }
+        : { state: "fail", text: "پاسخ نامعتبر از سرور" });
     } catch {
       setTest({ state: "fail", text: "اتصال برقرار نشد" });
     }
@@ -168,8 +217,8 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
         </ol>
         <details className="mcp-alt"><summary>روش جایگزین: آدرس بدون توکن + هدر</summary>
           <p>اگر نمی‌خواهی توکن در آدرس باشد، این آدرس را در URL بگذار و در Headers یک هدر با کلید <code>Authorization</code> و مقدار زیر اضافه کن.</p>
-          <CodeBlock text={`${origin}/api/mcp`} onCopied={onCopied} />
-          <CodeBlock text={`Bearer ${token}`} mask={reveal ? `Bearer ${token}` : `Bearer ${token.slice(0, 4)}${"•".repeat(16)}${token.slice(-4)}`} onCopied={onCopied} />
+          <CodeBlock text={bearerUrl} onCopied={onCopied} />
+          <CodeBlock text={`Bearer ${token}`} mask={reveal ? `Bearer ${token}` : `Bearer ${maskedToken}`} onCopied={onCopied} />
         </details>
         <h3 className="mcp-subhead">نسخهٔ وب (chatgpt.com)</h3>
         <ol className="mcp-steps">
@@ -185,6 +234,9 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
       <section className="panel mcp-panel">
         <div className="mcp-panel-head"><div className="mcp-icon" aria-hidden="true"><Terminal size={20} /></div><div><h2>Cursor و ابزارهای دیگر</h2><p>تنظیمات JSON استاندارد MCP</p></div></div>
         <CodeBlock text={jsonConfig} mask={reveal ? jsonConfig : jsonConfig.replace(url, masked)} onCopied={onCopied} />
+        <details className="mcp-alt"><summary>روش پیشنهادی امن‌تر: هدر Authorization (بدون توکن در URL)</summary>
+          <CodeBlock text={bearerJsonConfig} mask={reveal ? bearerJsonConfig : bearerJsonConfig.replace(token, maskedToken)} onCopied={onCopied} />
+        </details>
       </section>
     </div>
 

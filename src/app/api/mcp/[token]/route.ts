@@ -3,10 +3,19 @@ import { mcpHandler } from "@/lib/mcp";
 
 export const dynamic = "force-dynamic";
 
+function withSecretHeaders(response: Response) {
+  const headers = new Headers(response.headers);
+  headers.set("Cache-Control", "no-store");
+  headers.set("Referrer-Policy", "no-referrer");
+  return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+}
+
 // Secret-URL endpoint for clients that only support "no auth" connectors (Claude.ai, ChatGPT).
 async function handler(request: Request, { params }: { params: Promise<{ token: string }> }) {
-  if (!checkMcpToken((await params).token)) return new Response("Not found", { status: 404 });
-  return mcpHandler(request);
+  if (!checkMcpToken((await params).token)) {
+    return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
+  }
+  return withSecretHeaders(await mcpHandler(request));
 }
 
 export { handler as GET, handler as POST, handler as DELETE };

@@ -2,6 +2,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { db } from "@/db";
 import { followups, followupRecurrence } from "@/db/schema";
 import { dateToISO, toDate, toJalaliISO, todayISO } from "@/lib/dates";
+import { isPersonalWorkspace } from "@/lib/workspace";
 
 function shiftDays(iso: string, days: number) {
   const d = toDate(iso);
@@ -74,19 +75,22 @@ export async function expandRecurringFollowups() {
   for (const rule of rules) {
     const [template] = await db.select().from(followups).where(and(eq(followups.id, rule.templateFollowupId), isNull(followups.deletedAt)));
     if (!template) continue;
-    if (rule.until && rule.until < today) continue;
-    const dates = occurrenceDates(rule, template.dueDate, today);
+    const horizon = rule.until && rule.until < today ? rule.until : today;
+    const dates = occurrenceDates(rule, template.dueDate, horizon);
     if (!dates.length) continue;
     for (const dueDate of dates) {
       const [exists] = await db.select({ id: followups.id }).from(followups)
         .where(and(eq(followups.recurrenceRuleId, rule.id), eq(followups.dueDate, dueDate), isNull(followups.deletedAt)));
       if (exists) continue;
+      const personal = isPersonalWorkspace(template.workspaceType);
       await db.insert(followups).values({
         title: template.title,
         workspaceType: template.workspaceType,
+        projectId: personal ? null : template.projectId,
+        companyId: personal ? null : template.companyId,
         personalCategory: template.personalCategory,
-        personalAmountRial: template.personalAmountRial,
-        personalFinanceNote: template.personalFinanceNote,
+        personalAmountRial: personal ? template.personalAmountRial : null,
+        personalFinanceNote: personal ? template.personalFinanceNote : "",
         priority: template.priority,
         ownerSide: template.ownerSide,
         assignee: template.assignee,

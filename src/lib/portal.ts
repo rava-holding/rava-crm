@@ -4,7 +4,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm"
 import { activities, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
 import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
-import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
+import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, normalizeMonth, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
 import { TASK_CANCELLED, TASK_ON_HOLD, WORKSPACE_BUSINESS } from "@/lib/constants";
 import { assertBusinessFollowup } from "@/lib/crm";
 
@@ -52,25 +52,36 @@ async function entryValues(input: Input, partial: boolean) {
 export async function addTimeEntry(input: Input) {
   return one(db.insert(timeEntries).values(await entryValues(input, false) as typeof timeEntries.$inferInsert).returning(), "ثبت ساعت ممکن نشد.");
 }
+function monthKey(value: string | undefined) {
+  if (!value) return undefined;
+  const normalized = normalizeMonth(value);
+  if (!normalized) throw new CrmError("ماه نامعتبر است. قالب درست: 1405-08");
+  return normalized;
+}
+
 export async function updateTimeEntry(id: number, input: Input) {
   const values = { ...(await entryValues(input, true)), updatedAt: new Date() };
-  return one(db.update(timeEntries).set(values).where(eq(timeEntries.id, id)).returning(), "ورودی پیدا نشد.");
+  return one(db.update(timeEntries).set(values).where(and(eq(timeEntries.id, id), isNull(timeEntries.deletedAt))).returning(), "ورودی پیدا نشد.");
 }
 
 export type TimeFilter = { companyId?: number; projectId?: number; person?: string; tag?: string; month?: string; from?: string; to?: string };
 export async function listTimeEntries(f: TimeFilter = {}) {
+  const from = f.from ? date(f.from) : "";
+  const to = f.to ? date(f.to) : "";
+  if (from && to && from > to) throw new CrmError("تاریخ شروع باید قبل از تاریخ پایان باشد.");
+  const month = monthKey(f.month);
   const conditions = [isNull(timeEntries.deletedAt), isNull(projects.deletedAt)];
   if (f.companyId) conditions.push(eq(projects.companyId, f.companyId));
   if (f.projectId) conditions.push(eq(timeEntries.projectId, f.projectId));
   if (f.person) conditions.push(eq(timeEntries.person, f.person));
-  if (f.from) conditions.push(gte(timeEntries.workDate, f.from));
-  if (f.to) conditions.push(lte(timeEntries.workDate, f.to));
+  if (from) conditions.push(gte(timeEntries.workDate, from));
+  if (to) conditions.push(lte(timeEntries.workDate, to));
   const rows = await db.select({ entry: timeEntries, projectName: projects.name, companyId: projects.companyId, companyName: companies.name })
     .from(timeEntries).innerJoin(projects, eq(timeEntries.projectId, projects.id)).leftJoin(companies, eq(projects.companyId, companies.id))
     .where(and(...conditions))
     .orderBy(desc(timeEntries.workDate), desc(timeEntries.id));
   return rows.map(r => ({ ...r.entry, projectName: r.projectName, companyId: r.companyId, companyName: r.companyName ?? "" }))
-    .filter(e => !f.month || jalaliMonth(e.workDate) === f.month)
+    .filter(e => !month || jalaliMonth(e.workDate) === month)
     .filter(e => !f.tag || (f.tag === UNTAGGED ? e.tags.length === 0 : e.tags.includes(f.tag.trim())));
 }
 
@@ -149,7 +160,7 @@ export async function listTags() {
 export async function getTimeSummary(companyId: number, month?: string, tag?: string) {
   const company = await one(db.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   const entries = await listTimeEntries({ companyId });
-  const key = month || currentMonth();
+  const key = monthKey(month) || currentMonth();
   const monthAll = entries.filter(e => jalaliMonth(e.workDate) === key);
   // The cap and approval always look at all hours; a tag filter only narrows the breakdowns below.
   const monthMinutes = monthAll.reduce((a, e) => a + e.minutes, 0);
@@ -251,13 +262,16 @@ async function approvalFor(companyId: number, month: string, currentMinutes: num
 }
 
 export async function listReportComments(companyId: number, month?: string) {
+  await one(db.select({ id: companies.id }).from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
+  const key = monthKey(month);
   const rows = await db.select().from(reportComments).where(eq(reportComments.companyId, companyId)).orderBy(asc(reportComments.createdAt));
-  return rows.filter(c => !month || c.month === month || c.taskId !== null);
+  return rows.filter(c => !key || c.month === key || c.taskId !== null);
 }
 
 export async function getReportStatus(companyId: number, month: string) {
-  const summary = await getTimeSummary(companyId, month);
-  return { month, monthLabel: monthLabel(month), monthMinutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, month, summary.monthMinutes) };
+  const key = monthKey(month) || currentMonth();
+  const summary = await getTimeSummary(companyId, key);
+  return { month: key, monthLabel: monthLabel(key), monthMinutes: summary.monthMinutes, capMinutes: summary.capMinutes, overCap: summary.overCap, approval: await approvalFor(companyId, key, summary.monthMinutes) };
 }
 
 async function sharedTasks(companyId: number) {
@@ -324,7 +338,7 @@ async function insertComment(companyId: number, c: CommentInput, author: { kind:
   if (!body) throw new CrmError("متن کامنت خالی است.");
   if (body.length > 2000) throw new CrmError("کامنت حداکثر ۲۰۰۰ کاراکتر باشد.");
   await checkTarget(companyId, c);
-  return one(db.insert(reportComments).values({ companyId, month: c.month || currentMonth(), entryId: c.entryId || null, taskId: c.taskId || null, authorKind: author.kind, authorName: author.name, clientUserId: author.clientUserId ?? null, body }).returning(), "ثبت کامنت ممکن نشد.");
+  return one(db.insert(reportComments).values({ companyId, month: monthKey(c.month) || currentMonth(), entryId: c.entryId || null, taskId: c.taskId || null, authorKind: author.kind, authorName: author.name, clientUserId: author.clientUserId ?? null, body }).returning(), "ثبت کامنت ممکن نشد.");
 }
 export async function addClientComment(email: string, companyId: number, c: CommentInput) {
   const user = await clientUser(email, companyId);

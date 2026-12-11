@@ -4,7 +4,7 @@ import * as crm from "@/lib/crm";
 import * as portal from "@/lib/portal";
 import * as weekly from "@/lib/weekly";
 import * as accounting from "@/lib/accounting";
-import { currentMonth, formatHours, toHours, toJalaliISO } from "@/lib/dates";
+import { currentMonth, normalizeMonth, toHours, toJalaliISO } from "@/lib/dates";
 import { fileDigest, guessMime, readContent, toDataUrl } from "@/lib/file-content";
 import { BRAND } from "@/lib/brand";
 import { parseTag } from "@/lib/tags";
@@ -16,7 +16,15 @@ import { executeDelete, planDelete, type SoftKind } from "@/lib/deletion";
 
 // MCP server: lets Claude / ChatGPT read and update the CRM. Delete tools are soft deletes with a two-step confirm_token, owner-only (MCP_TOKEN) and audited.
 
-/** Adds `<key>Jalali` next to every dueDate/createdAt so the AI can talk in Shamsi dates. */
+const JALALI_DATE_KEYS = new Set([
+  "dueDate", "createdAt", "updatedAt", "completedAt", "workDate",
+  "approvedAt", "sentAt", "lastLoginAt", "issueDate", "paidOn",
+  "receivedOn", "deletedAt", "snoozedUntil", "myDayOn", "until",
+  "lastExpandedOn", "today", "start", "end", "date", "at",
+]);
+const ISO_DATE_PREFIX = /^\d{4}-\d{2}-\d{2}(?:$|[T\s])/;
+
+/** Adds `<key>Jalali` next to every known date/timestamp field so the AI can talk in Shamsi dates. */
 function withJalali(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(withJalali);
   if (value instanceof Date) return value.toISOString();
@@ -24,7 +32,12 @@ function withJalali(value: unknown): unknown {
   const out: Record<string, unknown> = {};
   for (const [key, v] of Object.entries(value)) {
     out[key] = withJalali(v);
-    if ((key === "dueDate" || key === "createdAt" || key === "workDate" || key === "approvedAt" || key === "sentAt" || key === "lastLoginAt" || key === "issueDate" || key === "paidOn" || key === "deletedAt" || key === "snoozedUntil" || key === "myDayOn") && v) out[`${key}Jalali`] = toJalaliISO(v instanceof Date ? v : String(v));
+    if (JALALI_DATE_KEYS.has(key) && v && !(`${key}Jalali` in value)) {
+      if (v instanceof Date || (typeof v === "string" && ISO_DATE_PREFIX.test(v))) {
+        const j = toJalaliISO(v instanceof Date ? v : v);
+        if (j) out[`${key}Jalali`] = j;
+      }
+    }
   }
   return out;
 }
@@ -35,7 +48,8 @@ async function run(fn: () => Promise<unknown>, raw = false): Promise<ToolResult>
   try {
     const value = await fn();
     if (raw) return value as ToolResult;
-    return { content: [{ type: "text", text: JSON.stringify(withJalali(value), null, 1) }] };
+    const text = JSON.stringify(withJalali(value === undefined ? { ok: true } : value), null, 1) ?? "null";
+    return { content: [{ type: "text", text }] };
   } catch (error) {
     if (error instanceof crm.CrmError) return { isError: true, content: [{ type: "text", text: error.message }] };
     console.error("MCP tool error", error);
@@ -56,10 +70,13 @@ const tagsArg = z.array(z.string().min(1).max(30)).max(5).describe('Tags (برچ
 const tagGroupOut = (g: portal.TagGroupRows) => ({ group: g.group, values: g.rows.map(r => ({ value: r.name, hours: toHours(r.minutes) })), missingHours: toHours(g.missingMinutes), hasOverlap: g.hasOverlap });
 const sectionByArg = z.string().describe('Split the PDF detail table into sections with their own subtotals. A tag group name (e.g. "نوع"; the sections are its values, an entry lands in the alphabetically first value, entries without one in «سایر»), "project", or "tag:<plain tag>". The sections always add up to the total.');
 const tagFilter = z.string().describe('Only entries with this tag (exact match); "بدون برچسب" = entries without any tag.');
-const monthArg = z.string().regex(/^\d{4}-\d{2}$/).describe('Jalali month "YYYY-MM", e.g. "1405-08" (آبان ۱۴۰۵). Defaults to the current month.');
+const monthArg = z.string()
+  .refine(v => { const m = normalizeMonth(v); return m !== null && m !== ""; }, 'Jalali month must be "YYYY-MM" with month 01..12 (e.g. "1405-08")')
+  .describe('Jalali month "YYYY-MM", e.g. "1405-08" (آبان ۱۴۰۵). Persian digits accepted. Defaults to the current month.');
 const outward = { readOnlyHint: false, destructiveHint: false, openWorldHint: true };
 const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: false };
 const write = { readOnlyHint: false, destructiveHint: false, openWorldHint: false };
+const idempotentWrite = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false };
 const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const instructions = `${BRAND.name} is the user's personal Persian (Farsi) CRM for freelance/agency client work.
@@ -67,18 +84,19 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Write all user-facing text (titles, notes) in Persian unless the user writes in another language.
 - Dates: tools accept Jalali or Gregorian "YYYY-MM-DD"; results include both (fields ending in "Jalali" are Shamsi). Speak to the user in Shamsi dates. Timezone is Asia/Tehran.
 - Project statuses: ${crm.PROJECT_STATUSES.join(" / ")}. Activity kinds: ${crm.ACTIVITY_KINDS.join(" / ")}. Priorities: ${crm.PRIORITIES.join(" / ")}.
-- Start with crm_overview for "what's on my plate" questions. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client.
+- Start with crm_overview for "what's on my plate" questions, or search_crm for unified Persian-normalized search (handles ی/ي, ک/ك, and Persian/Latin digits) across companies, projects, contacts, follow-ups, activities, workspace notes and files. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client (including clientUsers with isPrimary and lastLoginAt). Use list_activities to browse meetings/conversations/notes across projects.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project. To upload an existing file from the user's disk (a .docx/.pdf contract, an image), never paste its base64: call create_upload_link and run the curl command it returns; the response includes the stored file's sha256 so you can compare it with "shasum -a 256" of the local file.
 - Time tracking: log_time records hours (by person, with a description written for the client). HARD PRIVACY RULE: Rava execution team member identities (person, byPerson, internal team-task assignee) are strictly internal company data and NEVER appear in client reports, PDFs, emails, previews, or the client portal — never write execution team member names in client-facing time entry descriptions, notes selected for reports, or shared task titles. The client portal shows date, project, hours, tags and descriptions, plus tasks shared with the client. get_time_summary and list_time_entries remain internal-only and return person/byPerson for management. Reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use (each with group and value): reuse them instead of inventing variants.
 - Tag groups: a tag written «گروه: مقدار» (e.g. «درخواست: سهیل», «نوع: جلسه», «نوع: توسعه», «نوع: رفع باگ») belongs to a group; a tag without a colon is a plain tag («جریان»). Reports, get_time_summary and list_time_entries return tagGroups (hours per value of each group; entries missing the group are counted separately; an entry with two values of one group counts under both) next to byTag (plain tags only; byTagAll = every raw tag). When logging time, tag who asked («درخواست: …») and the kind of work («نوع: …»). For a monthly report suggest sectionBy="نوع" (preview_report / send_report / weekly variants): the PDF detail table is split into sections with their own subtotals that add up to the total ("project" or "tag:<plain tag>" also work).
-- Workspace notes (یادداشت‌های فضای کاری) are internal scratchpad entries for the owner and AI — never in client reports or portal. list_note_categories / create_note_category define categories (presets: ${crm.NOTE_CATEGORIES.join("، ")}). list_workspace_notes filters by workspaceType (BUSINESS/PERSONAL), category, search. create_workspace_note / update_workspace_note: pick a category (create if needed); workspaceType PERSONAL has no project/company links; BUSINESS may optionally link projectId/companyId. Use category to organize (e.g. خلاصه جلسات after meetings, تصمیم‌ها for decisions). delete_workspace_note follows the two-step confirm flow.
-- Tasks (= follow-ups) form the owner's task sheet. workspaceType: BUSINESS (کار مشتری)، PERSONAL (کار شخصی مالک — هرگز در گزارش کارفرما، پورتال کلاینت یا preview_report نیست)، یا ALL (هر دو فضا؛ مثل فیلتر «همه» در وب). list_followups بدون workspaceType فقط BUSINESS را می‌آورد (پیش‌فرض امن برای گزارش‌ها)؛ شخصی: PERSONAL؛ همهٔ تسک‌ها: ALL. crm_overview بدون workspaceType یا با ALL هر دو سطل کار و شخصی را برمی‌گرداند. scope=my_day فقط با PERSONAL (پین روز من + کارهای باز با موعد امروز). دسته شخصی: personalCategory (با create_personal_category / list_personal_categories؛ ساخت دسته جدید قبل از تسک در صورت نیاز)؛ پین «روز من»: myDayOn (YYYY-MM-DD). مالی شخصی (فقط PERSONAL): personalAmountRial، personalFinanceNote — هرگز در accounting یا گزارش کارفرما. تکرار: set_followup_recurrence / get_followup_recurrence / remove_followup_recurrence روی تسک الگو؛ list_followups به‌طور پیش‌فرض expandRecurring=true و نمونه‌ها را می‌سازد. انتقال تسک یتیم: list_followup_migration_candidates و migrate_followup_workspace. BUSINESS tasks: status (${crm.TASK_STATUSES.join(" / ")}), priority, optional projectId/companyId, parentId, snooze, ownerSide/assignee/sharedWithClient (فقط BUSINESS). Internal comment log: add_followup_comment / list_followup_comments.
+- Workspace notes (یادداشت‌های فضای کاری) are internal scratchpad entries for the owner and AI — never in client reports or portal. list_note_categories / create_note_category define categories (presets: ${crm.NOTE_CATEGORIES.join("، ")}). list_workspace_notes filters by workspaceType (BUSINESS/PERSONAL/ALL; omitted = all), category, search, projectId, companyId; get_workspace_note fetches one note by id. create_workspace_note / update_workspace_note: pick a category (create if needed); workspaceType PERSONAL has no project/company links; BUSINESS may optionally link projectId/companyId (pass null on update to unlink). Use category to organize (e.g. خلاصه جلسات after meetings, تصمیم‌ها for decisions). delete_workspace_note follows the two-step confirm flow.
+- Tasks (= follow-ups) form the owner's task sheet. workspaceType: BUSINESS (کار مشتری)، PERSONAL (کار شخصی مالک — هرگز در گزارش کارفرما، پورتال کلاینت یا preview_report نیست)، یا ALL (هر دو فضا؛ مثل فیلتر «همه» در وب). list_followups بدون workspaceType فقط BUSINESS را می‌آورد (پیش‌فرض امن برای گزارش‌ها)؛ شخصی: PERSONAL؛ همهٔ تسک‌ها: ALL؛ همچنین پارامتر search برای جستجو دارد. get_followup جزئیات کامل یک تسک همراه با زیرتسک‌ها، کامنت‌ها و قانون تکرار را برمی‌گرداند. crm_overview بدون workspaceType یا با ALL هر دو سطل کار و شخصی را برمی‌گرداند. scope=my_day فقط با PERSONAL (پین روز من + کارهای باز با موعد امروز). دسته شخصی: personalCategory (با create_personal_category / list_personal_categories؛ ساخت دسته جدید قبل از تسک در صورت نیاز)؛ پین «روز من»: myDayOn (YYYY-MM-DD). مالی شخصی (فقط PERSONAL): personalAmountRial، personalFinanceNote — هرگز در accounting یا گزارش کارفرما. تکرار: set_followup_recurrence / get_followup_recurrence / remove_followup_recurrence روی تسک الگو؛ list_followups به‌طور پیش‌فرض expandRecurrence=true و نمونه‌ها را می‌سازد (نمونه‌های BUSINESS پیوند پروژه و شرکت الگو را حفظ می‌کنند). انتقال تسک یتیم: list_followup_migration_candidates و migrate_followup_workspace (قبل از انتقال به PERSONAL باید پیوند پروژه/شرکت برداشته شود). BUSINESS tasks: status (${crm.TASK_STATUSES.join(" / ")}), priority, optional projectId/companyId, parentId, snooze, ownerSide/assignee/sharedWithClient (فقط BUSINESS). Internal comment log: add_followup_comment / list_followup_comments / delete_followup_comment (با confirm_token).
 - Clients sign in with their email (invite_client_user). Some companies are flagged approvalNotRequired (no monthly approval needed; set via create_company/update_company). Otherwise approving a month can ONLY be done by the client from their own account; you cannot approve on their behalf. You can read status (get_report_status) and reply to comments (reply_to_report_comment).
 - Accounting (حساب‌ها, internal only: nothing here is shown to or emailed to the client). Every amount is in RIALS (1 toman = 10 rials); convert when the user speaks in toman. A project can have a contract amount and installments (set_project_contract, e.g. 20/45/35%); create_invoice_from_milestone turns an installment into a draft pre-invoice with license and services lines and, by default, a 5% social-security (ماده ۳۸) deduction on the services share (insurancePercent=0 turns it off). create_invoice builds any other pre-invoice/invoice. Invoices start as پیش‌نویس (editable) and update_invoice with status صادرشده issues them, which locks the content and freezes the seller/buyer details; after that only the status changes (پرداخت‌شده, باطل). Issuing needs the seller profile (get_seller_profile / update_seller_profile) and ideally the buyer's legal fields on the company (legalName, nationalId, economicCode, registrationNo, postalCode, invoicePrefix). Numbers look like AVK-1405-001 (company prefix, Jalali year, sequence). record_payment logs money received (optionally against an invoice; an issued invoice turns پرداخت‌شده when fully paid). get_balances shows per company/project: contract, invoiced, received, held deductions, due now and left on the contract. get_invoice returns pdfPath: the PDF opens at the app URL + pdfPath for the signed-in owner.
 - Barter: goods/services we RECEIVE from a partner company (e.g. Tribune / کوشا کیانوش) are logged with record_received_item (rials per unit × quantity), separate from money payments; list_received_items reads them and get_balances shows receivedInKind per company.
-- Deleting (delete_time_entry, delete_followup, delete_activity, delete_contact, delete_project, delete_company, delete_file, delete_invoice, delete_payment, delete_received_item, delete_workspace_note): use ONLY after the user explicitly asks. First show the record to the user: the first call (without confirm_token) deletes nothing and returns a summary + confirm_token. Show that summary and delete only after the user's explicit yes, by calling the same tool again with the same id and the confirm_token. Never reuse or invent a token. Deletes are soft (recoverable by the owner in the DB) and audited. Rules: projects need no activities/followups/hours/invoices/files/contacts and companies need no projects/contacts/invoices/payments/received items (no automatic cascade); hours in a month the client approved or in an emailed report period cannot be deleted; only draft invoices can be deleted (cancel issued ones with update_invoice status باطل); registered payments cannot be deleted over MCP (use update_payment).`;
+- Audit & resources: list_audit_log shows recent soft deletions (filterable by entity). Read-only MCP resources crm://overview and crm://reference/enums expose the live overview and canonical enum lists; prompts daily_briefing, meeting_followup and client_report_draft guide common workflows.
+- Deleting (delete_time_entry, delete_followup, delete_activity, delete_contact, delete_project, delete_company, delete_file, delete_invoice, delete_payment, delete_received_item, delete_workspace_note, plus hard-delete delete_followup_comment): use ONLY after the user explicitly asks. First show the record to the user: the first call (without confirm_token) deletes nothing and returns a summary + confirm_token. Show that summary and delete only after the user's explicit yes, by calling the same tool again with the same id and the confirm_token. Never reuse or invent a token. Deletes are soft (recoverable by the owner in the DB) and audited. Rules: projects need no activities/followups/hours/invoices/files/contacts and companies need no projects/contacts/invoices/payments/received items (no automatic cascade); hours in a month the client approved or in an emailed report period cannot be deleted; only draft invoices can be deleted (cancel issued ones with update_invoice status باطل); registered payments cannot be deleted over MCP (use update_payment).`;
 
 export const mcpHandler = createMcpHandler(server => {
   const workspaceScopeArg = z.enum([WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, WORKSPACE_ALL]).optional()
@@ -147,11 +165,17 @@ export const mcpHandler = createMcpHandler(server => {
     inputSchema: z.object({ search: z.string().optional() }), annotations: readOnly,
   }, ({ search }) => run(async () => { const [list, hours] = await Promise.all([crm.listCompanies(search), portal.monthMinutesByCompany()]); return list.map(c => ({ ...c, hoursThisMonth: toHours(hours[c.id] ?? 0) })); }));
 
+  server.registerTool("search_crm", {
+    title: "Search CRM",
+    description: "Unified Persian-normalized search (handles ی/ي, ک/ك, Persian and Latin digits) across companies, projects, contacts, follow-ups, activities, workspace notes and files. workspaceType defaults to BUSINESS (safe); pass ALL to include personal tasks and notes, or PERSONAL for private items only.",
+    inputSchema: z.object({ query: z.string().min(1), workspaceType: workspaceScopeArg, limit: z.number().int().min(1).max(50).optional().describe("Max matches per section (default 10, max 50)") }), annotations: readOnly,
+  }, ({ query, workspaceType, limit }) => run(() => crm.searchCrm(query, { workspaceType, limit })));
+
   server.registerTool("get_company", {
     title: "Get company",
-    description: "Everything about one client company: its projects, contacts, open follow-ups across all its projects and recent activity.",
+    description: "Everything about one client company: its projects, contacts, open follow-ups across all its projects and recent activity, plus client portal users with primary recipient flag and last login.",
     inputSchema: z.object({ companyId: id }), annotations: readOnly,
-  }, ({ companyId }) => run(async () => { const [company, time, users] = await Promise.all([crm.getCompany(companyId), portal.getTimeSummary(companyId), portal.listClientUsers(companyId)]); return { ...company, hoursThisMonth: toHours(time.monthMinutes), hoursTotal: toHours(time.totalMinutes), monthlyCapHours: time.company.monthlyCapHours, clientUsers: users.map(u => ({ id: u.id, name: u.name, email: u.email })) }; }));
+  }, ({ companyId }) => run(async () => { const [company, time, users] = await Promise.all([crm.getCompany(companyId), portal.getTimeSummary(companyId), portal.listClientUsers(companyId)]); return { ...company, hoursThisMonth: toHours(time.monthMinutes), hoursTotal: toHours(time.totalMinutes), monthlyCapHours: time.company.monthlyCapHours, clientUsers: users.map(u => ({ id: u.id, name: u.name, email: u.email, isPrimary: u.isPrimary, lastLoginAt: u.lastLoginAt })) }; }));
 
   server.registerTool("create_company", {
     title: "Create company", description: "Add a client company. Check list_companies first; names are unique.",
@@ -183,6 +207,12 @@ export const mcpHandler = createMcpHandler(server => {
     inputSchema: z.object({ contactId: id, ...contactFields }), annotations: write,
   }, ({ contactId, ...args }) => run(() => crm.updateContact(contactId, args)));
 
+  server.registerTool("list_activities", {
+    title: "List activities",
+    description: "List project activities (meetings, conversations, notes), newest first. Filter by projectId, companyId, kind and/or Persian-normalized search text.",
+    inputSchema: z.object({ projectId: id.optional(), companyId: id.optional(), kind: z.enum(crm.ACTIVITY_KINDS).optional(), search: z.string().optional(), limit: z.number().int().min(1).max(200).optional().describe("Max rows returned (default 50, max 200)") }), annotations: readOnly,
+  }, args => run(() => crm.listActivities(args)));
+
   server.registerTool("log_activity", {
     title: "Log activity",
     description: "Add an entry to a project's history: a meeting (جلسه), conversation (گفتگو) or note (یادداشت), with what was discussed or decided.",
@@ -191,9 +221,15 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("list_followups", {
     title: "List follow-ups",
-    description: "لیست تسک‌ها. workspaceType پیش‌فرض BUSINESS؛ ALL هر دو فضا. scope: open, overdue, today, upcoming, done, all, my_day (فقط PERSONAL). اسنوزشده بدون includeSnoozed پنهان است.",
-    inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all", "my_day"]).optional(), workspaceType: workspaceScopeArg, personalCategory: z.string().optional(), expandRecurrence: z.boolean().optional().describe("ساخت نمونه‌های تکرارشونده قبل از لیست (پیش‌فرض true)"), projectId: id.optional(), companyId: id.optional(), parentId: id.optional().describe("فقط زیرتسک‌های این تسک"), status: z.enum(crm.TASK_STATUSES).optional(), includeSnoozed: z.boolean().optional().describe("تسک‌های اسنوزشده مثل در وب پیش‌فرض پنهان‌اند"), ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = کار تیم ما، client = منتظر کارفرما") }), annotations: readOnly,
+    description: "لیست تسک‌ها. workspaceType پیش‌فرض BUSINESS؛ ALL هر دو فضا. scope: open, overdue, today, upcoming, done, all, my_day (فقط PERSONAL). پشتیبانی از search با نرمال‌سازی فارسی. اسنوزشده بدون includeSnoozed پنهان است.",
+    inputSchema: z.object({ scope: z.enum(["open", "overdue", "today", "upcoming", "done", "all", "my_day"]).optional(), workspaceType: workspaceScopeArg, personalCategory: z.string().optional(), search: z.string().optional().describe("جستجو در عنوان، پروژه، شرکت، دسته شخصی یا مسئول"), expandRecurrence: z.boolean().optional().describe("ساخت نمونه‌های تکرارشونده قبل از لیست (پیش‌فرض true)"), projectId: id.optional(), companyId: id.optional(), parentId: id.optional().describe("فقط زیرتسک‌های این تسک"), status: z.enum(crm.TASK_STATUSES).optional(), includeSnoozed: z.boolean().optional().describe("تسک‌های اسنوزشده مثل در وب پیش‌فرض پنهان‌اند"), ownerSide: z.enum(crm.OWNER_SIDES).optional().describe("team = کار تیم ما، client = منتظر کارفرما") }), annotations: readOnly,
   }, ({ scope, projectId, ownerSide, workspaceType, expandRecurrence, ...filter }) => run(() => crm.listFollowups(scope, projectId, ownerSide, { ...filter, workspaceType, expandRecurrence })));
+
+  server.registerTool("get_followup", {
+    title: "Get follow-up details",
+    description: "Full details of a single task / follow-up including its active direct subtasks, internal comment log and recurrence rule.",
+    inputSchema: z.object({ followupId: id }), annotations: readOnly,
+  }, ({ followupId }) => run(() => crm.getFollowup(followupId)));
 
   server.registerTool("get_followup_recurrence", {
     title: "Get follow-up recurrence",
@@ -210,7 +246,7 @@ export const mcpHandler = createMcpHandler(server => {
   server.registerTool("remove_followup_recurrence", {
     title: "Remove follow-up recurrence",
     description: "حذف قانون تکرار از تسک الگو (نمونه‌های قبلی می‌مانند).",
-    inputSchema: z.object({ templateFollowupId: id }), annotations: write,
+    inputSchema: z.object({ templateFollowupId: id }), annotations: idempotentWrite,
   }, ({ templateFollowupId }) => run(() => crm.removeFollowupRecurrence(templateFollowupId)));
 
   server.registerTool("list_personal_categories", {
@@ -222,7 +258,7 @@ export const mcpHandler = createMcpHandler(server => {
   server.registerTool("create_personal_category", {
     title: "Create personal category",
     description: "دسته جدید برای تسک‌های شخصی بساز (اگر از قبل باشد همان را برمی‌گرداند).",
-    inputSchema: z.object({ name: z.string().min(1).max(80) }), annotations: write,
+    inputSchema: z.object({ name: z.string().min(1).max(80) }), annotations: idempotentWrite,
   }, ({ name }) => run(() => crm.createPersonalCategory({ name })));
 
   server.registerTool("list_note_categories", {
@@ -234,14 +270,20 @@ export const mcpHandler = createMcpHandler(server => {
   server.registerTool("create_note_category", {
     title: "Create note category",
     description: "دسته جدید برای یادداشت‌های فضای کاری (اگر از قبل باشد همان را برمی‌گرداند).",
-    inputSchema: z.object({ name: z.string().min(1).max(80) }), annotations: write,
+    inputSchema: z.object({ name: z.string().min(1).max(80) }), annotations: idempotentWrite,
   }, ({ name }) => run(() => crm.createNoteCategory({ name })));
 
   server.registerTool("list_workspace_notes", {
     title: "List workspace notes",
-    description: "یادداشت‌های داخلی مالک (هرگز برای کارفرما). workspaceType: BUSINESS یا PERSONAL؛ category و search اختیاری.",
-    inputSchema: z.object({ workspaceType: workspaceArg, category: z.string().optional(), search: z.string().optional(), projectId: id.optional(), companyId: id.optional() }), annotations: readOnly,
+    description: "یادداشت‌های داخلی مالک (هرگز برای کارفرما). workspaceType: BUSINESS، PERSONAL یا ALL (حذف پارامتر = همه)؛ category، search، projectId و companyId اختیاری.",
+    inputSchema: z.object({ workspaceType: workspaceScopeArg, category: z.string().optional(), search: z.string().optional(), projectId: id.optional(), companyId: id.optional() }), annotations: readOnly,
   }, args => run(() => crm.listWorkspaceNotes(args)));
+
+  server.registerTool("get_workspace_note", {
+    title: "Get workspace note",
+    description: "دریافت یک یادداشت داخلی فضای کاری با شناسه (هرگز برای کارفرما).",
+    inputSchema: z.object({ noteId: id }), annotations: readOnly,
+  }, ({ noteId }) => run(() => crm.getWorkspaceNote(noteId)));
 
   server.registerTool("create_workspace_note", {
     title: "Create workspace note",
@@ -263,7 +305,7 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("migrate_followup_workspace", {
     title: "Migrate task workspace",
-    description: "انتقال تسک به BUSINESS یا PERSONAL. برای PERSONAL پیوند مشتری پاک می‌شود. includeChildren=true زیرتسک‌ها را هم منتقل می‌کند.",
+    description: "انتقال تسک به BUSINESS یا PERSONAL. برای انتقال به PERSONAL، تسک (و زیرتسک‌ها در صورت includeChildren=true) نباید به شرکت یا پروژه وصل باشد — ابتدا پیوند را با update_followup حذف کنید.",
     inputSchema: z.object({ followupId: id, workspaceType: z.enum(crm.WORKSPACE_TYPES), includeChildren: z.boolean().optional() }), annotations: write,
   }, ({ followupId, workspaceType, includeChildren }) => run(() => crm.migrateFollowupWorkspace(followupId, workspaceType, includeChildren)));
 
@@ -276,6 +318,24 @@ export const mcpHandler = createMcpHandler(server => {
     title: "Add follow-up comment", description: "Append an internal comment to a follow-up (e.g. \"پیگیری کردم، گفتند تا یکشنبه جواب می‌دهند\"). To reschedule, also call update_followup with a new dueDate. Never shown to the client.",
     inputSchema: z.object({ followupId: id, body: z.string().min(1) }), annotations: write,
   }, ({ followupId, body }) => run(() => crm.addFollowupComment(followupId, { body })));
+
+  server.registerTool("delete_followup_comment", {
+    title: "Delete follow-up comment",
+    description: "حذف یک یادداشت داخلیِ پیگیری با تأیید دومرحله‌ای confirm_token (این مورد حذف دائم است). | Permanently delete an internal follow-up comment using the two-step confirm_token flow.",
+    inputSchema: z.object({ id, confirm_token: z.string().optional().describe("Token from the first call; pass only after explicit user confirmation") }), annotations: destructive,
+  }, args => run(async () => {
+    const existing = await crm.getFollowupComment(args.id);
+    const summary = { id: existing.id, type: "یادداشت پیگیری", followupId: existing.followupId, followupTitle: existing.followupTitle, bodyPreview: existing.body.slice(0, 200), createdAt: existing.createdAt };
+    const tokenArgs = { id: args.id };
+    if (!args.confirm_token) return {
+      status: "confirmation_required", willDelete: summary, confirm_token: signConfirm("delete_followup_comment", tokenArgs),
+      instruction: "هنوز چیزی حذف نشده. این خلاصه را به کاربر نشان دهید؛ فقط با تأیید صریح او، همین ابزار را با همان id و confirm_token دوباره صدا بزنید.",
+    };
+    const verdict = await verifyConfirm("delete_followup_comment", tokenArgs, args.confirm_token);
+    if (verdict !== "ok") throw new crm.CrmError(confirmError(verdict));
+    await crm.deleteFollowupComment(args.id);
+    return { status: "deleted", deleted: summary, recoverable: false };
+  }));
 
   server.registerTool("create_followup", {
     title: "Create follow-up", description: "Create a task / follow-up. projectId and companyId are optional (standalone tasks are fine); parentId makes it a sub-task.",
@@ -357,9 +417,18 @@ export const mcpHandler = createMcpHandler(server => {
   }, ({ entryId, date, ...args }) => run(() => portal.updateTimeEntry(entryId, { ...args, ...(date !== undefined ? { workDate: date } : {}) })));
 
   server.registerTool("list_time_entries", {
-    title: "List time entries", description: "List logged time, newest first, optionally for one company, project, person or tag, and/or one Jalali month. Returns {totalHours, tagGroups, entries}: each entry includes its tags; tagGroups = hours per value of each «group: value» tag group.",
-    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), person: z.string().optional(), month: monthArg.optional(), tag: tagFilter.optional() }), annotations: readOnly,
-  }, ({ companyId, projectId, person, month, tag }) => run(async () => { const rows = await portal.listTimeEntries({ companyId, projectId, person, month, tag }); return { totalHours: toHours(rows.reduce((a, e) => a + e.minutes, 0)), tagGroups: portal.buildTagGroups(rows).map(tagGroupOut), entries: rows.map(e => ({ ...e, hours: toHours(e.minutes) })) }; }));
+    title: "List time entries", description: "List logged time, newest first, optionally for one company, project, person, tag, Jalali month, and/or date range (from/to, Jalali or Gregorian). Returns {totalHours, byTag, byTagAll, tagGroups, entries}.",
+    inputSchema: z.object({ companyId: id.optional(), projectId: id.optional(), person: z.string().optional(), month: monthArg.optional(), from: dateArg.optional().describe("Start date (Jalali or Gregorian YYYY-MM-DD)"), to: dateArg.optional().describe("End date (Jalali or Gregorian YYYY-MM-DD)"), tag: tagFilter.optional() }), annotations: readOnly,
+  }, ({ companyId, projectId, person, month, from, to, tag }) => run(async () => {
+    const rows = await portal.listTimeEntries({ companyId, projectId, person, month, from: from || undefined, to: to || undefined, tag });
+    return {
+      totalHours: toHours(rows.reduce((a, e) => a + e.minutes, 0)),
+      byTag: portal.groupByTag(rows).map(x => ({ tag: x.name, hours: toHours(x.minutes) })),
+      byTagAll: portal.groupByTagAll(rows).map(x => ({ tag: x.name, hours: toHours(x.minutes) })),
+      tagGroups: portal.buildTagGroups(rows).map(tagGroupOut),
+      entries: rows.map(e => ({ ...e, hours: toHours(e.minutes) })),
+    };
+  }));
 
   server.registerTool("get_time_summary", {
     title: "Get time summary", description: "Hours for a company in a Jalali month: total, per person, per project, per plain tag (byTag; byTagAll = every raw tag incl. grouped ones) and per tag group (tagGroups, from «group: value» tags), versus the monthly cap (the cap always counts all hours; a tag filter only narrows the breakdowns and fills tagHours), and the list of months.",
@@ -431,17 +500,17 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("preview_weekly_report", {
     title: "Preview weekly report", description: "Same as preview_report with period=week. weekStart is any date in the week (Iranian week, Saturday to Friday); defaults to the current week.",
-    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds, sectionBy: periodArgs.sectionBy }), annotations: readOnly,
-  }, ({ companyId, weekStart, activityIds, sectionBy }) => previewReport(companyId, { period: "week", anchor: weekStart, activityIds, sectionBy }));
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), tag: periodArgs.tag, activityIds: periodArgs.activityIds, sectionBy: periodArgs.sectionBy }), annotations: readOnly,
+  }, ({ companyId, weekStart, tag, activityIds, sectionBy }) => previewReport(companyId, { period: "week", anchor: weekStart, tag, activityIds, sectionBy }));
 
   server.registerTool("send_weekly_report", {
     title: "Send weekly report to the client", description: "Same as send_report with period=week: EMAILS the weekly report to the company's client users. Real email to the client: preview first, get the user's confirmation, or use onlyToOwner=true for a review copy.",
-    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), activityIds: periodArgs.activityIds, sectionBy: periodArgs.sectionBy, ...sendArgs }), annotations: outward,
+    inputSchema: z.object({ companyId: id, weekStart: dateArg.optional(), tag: periodArgs.tag, activityIds: periodArgs.activityIds, sectionBy: periodArgs.sectionBy, ...sendArgs }), annotations: outward,
   }, ({ companyId, weekStart, ...a }) => sendReport(companyId, { ...a, period: "week", anchor: weekStart }));
 
   server.registerTool("set_primary_client_user", {
     title: "Set the main report recipient", description: "Choose which client user is the main recipient (To:) of the weekly report email for a company. The other client users are CC'd only when you ask for it in send_weekly_report.",
-    inputSchema: z.object({ companyId: id, userId: id }), annotations: write,
+    inputSchema: z.object({ companyId: id, userId: id }), annotations: idempotentWrite,
   }, ({ companyId, userId }) => run(() => portal.setPrimaryClientUser(companyId, userId)));
   // ---- accounting: contract installments, invoices, payments ----
   const amountArg = z.union([z.number().int().nonnegative(), z.string()]).describe("Amount in RIALS (toman × 10), e.g. 1400000000");
@@ -507,8 +576,8 @@ export const mcpHandler = createMcpHandler(server => {
   }, args => run(() => accounting.recordPayment(args)));
 
   server.registerTool("update_payment", {
-    title: "Update payment", description: "Change a recorded payment. Only the fields you pass change.",
-    inputSchema: z.object({ paymentId: id, amount: amountArg.optional(), companyId: id.optional(), projectId: id.optional(), invoiceId: id.optional(), paidOn: dateArg.optional(), method: z.enum(accounting.PAYMENT_METHODS).optional(), reference: z.string().optional(), note: z.string().optional() }), annotations: write,
+    title: "Update payment", description: "Change a recorded payment. Only the fields you pass change; pass projectId: null or invoiceId: null to unlink.",
+    inputSchema: z.object({ paymentId: id, amount: amountArg.optional(), companyId: id.optional(), projectId: id.nullable().optional(), invoiceId: id.nullable().optional(), paidOn: dateArg.optional(), method: z.enum(accounting.PAYMENT_METHODS).optional(), reference: z.string().optional(), note: z.string().optional() }), annotations: write,
   }, ({ paymentId, ...args }) => run(() => accounting.updatePayment(paymentId, args)));
 
   server.registerTool("record_received_item", {
@@ -517,8 +586,8 @@ export const mcpHandler = createMcpHandler(server => {
   }, args => run(() => accounting.addReceivedItem(args)));
 
   server.registerTool("update_received_item", {
-    title: "Update received goods/services", description: "Change a recorded received item. Only the fields you pass change.",
-    inputSchema: z.object({ itemId: id, companyId: id.optional(), projectId: id.optional(), title: z.string().optional(), kind: z.enum(accounting.RECEIVED_KINDS).optional(), quantity: z.number().int().min(1).optional(), unitPrice: amountArg.optional(), receivedOn: dateArg.optional(), url: z.string().optional(), note: z.string().optional() }), annotations: write,
+    title: "Update received goods/services", description: "Change a recorded received item. Only the fields you pass change; pass projectId: null to unlink.",
+    inputSchema: z.object({ itemId: id, companyId: id.optional(), projectId: id.nullable().optional(), title: z.string().optional(), kind: z.enum(accounting.RECEIVED_KINDS).optional(), quantity: z.number().int().min(1).optional(), unitPrice: amountArg.optional(), receivedOn: dateArg.optional(), url: z.string().optional(), note: z.string().optional() }), annotations: write,
   }, ({ itemId, ...args }) => run(() => accounting.updateReceivedItem(itemId, args)));
 
   server.registerTool("list_received_items", {
@@ -564,4 +633,115 @@ export const mcpHandler = createMcpHandler(server => {
   deleteTool("delete_payment", "payment", "یک پرداخت (از طریق MCP همیشه رد می‌شود)", "payment (always refused over MCP)");
   deleteTool("delete_received_item", "receivedItem", "یک کالا/خدمت دریافتی", "received item");
   deleteTool("delete_workspace_note", "workspaceNote", "یک یادداشت فضای کاری", "workspace note");
-}, { serverInfo: { name: "rava-crm", version: "2.0.0" }, instructions });
+
+  server.registerTool("list_audit_log", {
+    title: "List deletion audit log",
+    description: "Recent soft-delete audit log rows (owner only, newest first). Optionally filter by entity kind.",
+    inputSchema: z.object({
+      entity: z.enum(["timeEntry", "company", "project", "contact", "activity", "followup", "file", "invoice", "payment", "receivedItem", "workspaceNote"]).optional(),
+      limit: z.number().int().min(1).max(100).optional().describe("Max rows (default 30, max 100)"),
+    }), annotations: readOnly,
+  }, args => run(() => crm.listAuditLog(args)));
+
+  // ---- read-only MCP resources ----
+  server.registerResource(
+    "crm-overview",
+    "crm://overview",
+    { title: "CRM Overview", description: "Live dashboard snapshot of business projects plus open business and personal follow-ups with Jalali dates.", mimeType: "application/json" },
+    async uri => ({
+      contents: [{ uri: uri.href, mimeType: "application/json", text: JSON.stringify(withJalali(await crm.overview(WORKSPACE_ALL)), null, 2) }],
+    }),
+  );
+
+  server.registerResource(
+    "crm-enums",
+    "crm://reference/enums",
+    { title: "CRM Reference Enums", description: "Canonical status values, categories, priorities, workspace scopes, recurrence frequencies and accounting enums.", mimeType: "application/json" },
+    async uri => {
+      const [personalCategories, noteCategories] = await Promise.all([crm.listPersonalCategories(), crm.listNoteCategories()]);
+      return {
+        contents: [{
+          uri: uri.href,
+          mimeType: "application/json",
+          text: JSON.stringify({
+            projectStatuses: crm.PROJECT_STATUSES,
+            projectColors: crm.PROJECT_COLORS,
+            activityKinds: crm.ACTIVITY_KINDS,
+            priorities: crm.PRIORITIES,
+            taskStatuses: crm.TASK_STATUSES,
+            ownerSides: crm.OWNER_SIDES,
+            workspaceTypes: crm.WORKSPACE_TYPES,
+            workspaceFilters: [WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, WORKSPACE_ALL],
+            fileCategories: crm.FILE_CATEGORIES,
+            recurrenceFreqs: crm.RECURRENCE_FREQS,
+            invoiceKinds: accounting.INVOICE_KINDS,
+            invoiceStatuses: accounting.INVOICE_STATUSES,
+            paymentMethods: accounting.PAYMENT_METHODS,
+            receivedKinds: accounting.RECEIVED_KINDS,
+            sellerKinds: accounting.SELLER_KINDS,
+            personalCategories: personalCategories.map(c => c.name),
+            noteCategories: noteCategories.map(c => c.name),
+          }, null, 2),
+        }],
+      };
+    },
+  );
+
+  // ---- reusable MCP prompts ----
+  server.registerPrompt(
+    "daily_briefing",
+    {
+      title: "خلاصهٔ روزانه کار و شخصی",
+      description: "گزارش سریع وضعیت پروژه‌ها، پیگیری‌های عقب‌افتاده، کارهای امروز و «روز من» با تاریخ شمسی.",
+      argsSchema: z.object({ workspaceType: z.enum([WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL]).optional().describe("ALL (پیش‌فرض)، BUSINESS یا PERSONAL") }),
+    },
+    ({ workspaceType = WORKSPACE_ALL }) => ({
+      messages: [{
+        role: "user" as const,
+        content: {
+          type: "text" as const,
+          text: `ابزار crm_overview را با workspaceType="${workspaceType}" صدا بزن${workspaceType !== WORKSPACE_BUSINESS ? ' و کارهای «روز من» را هم با list_followups(workspaceType="PERSONAL", scope="my_day") بررسی کن' : ""}. سپس خلاصهٔ منظم امروز را به فارسی و با تاریخ شمسی به تفکیک عقب‌افتاده، امروز، پیش‌رو و اولویت‌های پیشنهادی ارائه بده.`,
+        },
+      }],
+    }),
+  );
+
+  server.registerPrompt(
+    "meeting_followup",
+    {
+      title: "ثبت صورتجلسه و پیگیری‌ها",
+      description: "تبدیل متن خام یک جلسه به فعالیت پروژه، یادداشت تصمیم‌ها، تسک‌های پیگیری و پیشنهاد ثبت ساعت.",
+      argsSchema: z.object({ projectName: z.string().min(1).describe("نام پروژه یا مشتری"), notes: z.string().min(1).describe("متن خام یا نکات جلسه") }),
+    },
+    ({ projectName, notes }) => ({
+      messages: [{
+        role: "user" as const,
+        content: {
+          type: "text" as const,
+          text: `ابتدا با search_crm پروژهٔ مرتبط با «${projectName}» را پیدا کن (پروژهٔ تکراری نساز). سپس بر اساس متن زیر:\n\n${notes}\n\n۱) صورتجلسه را با log_activity (kind="جلسه") ثبت کن.\n۲) تصمیم‌های کلیدی را در صورت نیاز با create_workspace_note (category="تصمیم‌ها") ذخیره کن.\n۳) برای قدم‌های بعدی پیگیری (create_followup) بساز.\n۴) اگر مدت جلسه مشخص است، برای ثبت ساعت با log_time پیشنهاد بده و هیچ نامی از اعضای تیم اجرا در شرح کارفرما ننویس.`,
+        },
+      }],
+    }),
+  );
+
+  server.registerPrompt(
+    "client_report_draft",
+    {
+      title: "آماده‌سازی گزارش کارفرما",
+      description: "پیش‌نمایش ایمن گزارش دوره‌ای بدون افشای نام اعضای تیم اجرا و بدون ارسال خودکار ایمیل.",
+      argsSchema: z.object({
+        companyName: z.string().min(1).describe("نام شرکت کارفرما"),
+        period: z.enum(["week", "month", "quarter", "all"]).optional().describe("بازهٔ گزارش (پیش‌فرض: week)"),
+      }),
+    },
+    ({ companyName, period = "week" }) => ({
+      messages: [{
+        role: "user" as const,
+        content: {
+          type: "text" as const,
+          text: `ابتدا شرکت «${companyName}» را با list_companies و get_company پیدا کن. سپس فقط preview_report را با period="${period}"${period === "month" ? ' و sectionBy="نوع"' : ""} اجرا کن (فعلاً send_report صدا نزن). خلاصهٔ گزارش، ساعت‌ها، availableActivities و گیرندهٔ اصلی (isPrimary) را با تاریخ شمسی نشان بده و پیش از ارسال تأیید بگیر. مطمئن شو هیچ نامی از اعضای تیم اجرا یا تسک‌های PERSONAL در متن پیشنهادی وجود ندارد.`,
+        },
+      }],
+    }),
+  );
+}, { serverInfo: { name: "rava-crm", version: "2.1.0" }, instructions });
