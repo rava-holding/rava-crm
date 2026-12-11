@@ -2,14 +2,12 @@ import { NextRequest } from "next/server";
 import { redirectTo } from "@/lib/redirect";
 import { adminPasswordOk } from "@/lib/admin-auth";
 import { SESSION_COOKIE, SESSION_DAYS, createSession } from "@/lib/auth";
-import { crossOriginResponse, readForm, requestError, requestIp } from "@/lib/request-security";
+import { readForm, requestError, requestIp } from "@/lib/request-security";
 import { clearRateLimit, limitRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  const blocked = crossOriginResponse(request);
-  if (blocked) return blocked;
   try {
     const back = (error: string) => redirectTo(request, `/login?error=${error}`);
     const limit = await limitRequest(request, "admin-login", 8, 15 * 60_000);

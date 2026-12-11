@@ -126,6 +126,11 @@ describe("route-level authorization and CSRF", () => {
     expect(sameOrigin(request("/api/crm", { headers: { origin: "https://evil.example" } }))).toBe(false);
     expect(sameOrigin(request("/api/crm", { headers: { origin: "null" } }))).toBe(false);
     expect(sameOrigin(request("/api/crm", { headers: { "sec-fetch-site": "cross-site" } }))).toBe(false);
+    expect(sameOrigin(request("/api/auth/login", { method: "POST", headers: { "sec-fetch-site": "cross-site", referer: "https://crm.example.test/login" } }))).toBe(true);
+    expect(sameOrigin(request("/api/auth/login", { method: "POST", headers: { origin: "null", referer: "https://crm.example.test/login" } }))).toBe(true);
+    expect(sameOrigin(request("/api/auth/login", { method: "POST", headers: { "sec-fetch-site": "cross-site", origin: "https://crm.example.test" } }))).toBe(true);
+    expect(sameOrigin(request("/api/crm", { headers: { "sec-fetch-site": "cross-site", origin: "https://evil.example" } }))).toBe(false);
+    expect(sameOrigin(request("/api/crm", { headers: { origin: "http://crm.example.test" } }))).toBe(true);
     expect(sameOrigin(request("/api/crm", { headers: { origin: "http://localhost" } }))).toBe(true);
     expect(sameOrigin(request("/api/crm"))).toBe(true);
     expect(crossOriginResponse(request("/api/crm", { headers: { origin: "https://evil.example" } }))?.status).toBe(403);
