@@ -1,6 +1,6 @@
 import { db } from "@/db";
 import { activities, auditLog, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, noteCategories, payments, personalCategories, projects, receivedItems, timeEntries, workspaceNotes } from "@/db/schema";
-import { and, asc, desc, eq, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
 import { normalizeSearch } from "@/lib/tags";
 import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates";
 
@@ -59,20 +59,28 @@ const fileMeta = { id: files.id, projectId: files.projectId, name: files.name, m
 export async function getAll(opts: { workspaceType?: WorkspaceType } = {}) {
   await expandRecurringFollowups();
   const followupWhere = opts.workspaceType ? and(isNull(followups.deletedAt), eq(followups.workspaceType, opts.workspaceType)) : isNull(followups.deletedAt);
-  const [companyRows, projectRows, contactRows, activityRows, followupRows, fileRows, commentRows, recurrenceRows, categoryRows, noteCategoryRows, workspaceNoteRows] = await Promise.all([
+  const [companyRows, projectRows, contactRows, followupRows, fileRows, commentRows, recurrenceRows, categoryRows, noteCategoryRows, workspaceNoteRows] = await Promise.all([
     db.select().from(companies).where(isNull(companies.deletedAt)).orderBy(asc(companies.name)),
     db.select().from(projects).where(isNull(projects.deletedAt)).orderBy(asc(projects.id)),
     db.select().from(contacts).where(isNull(contacts.deletedAt)).orderBy(desc(contacts.createdAt), desc(contacts.id)),
-    db.select().from(activities).where(isNull(activities.deletedAt)).orderBy(desc(activities.createdAt), desc(activities.id)),
     db.select().from(followups).where(followupWhere).orderBy(asc(followups.isDone), asc(followups.dueDate), desc(followups.id)),
     db.select(fileMeta).from(files).where(isNull(files.deletedAt)).orderBy(desc(files.createdAt), desc(files.id)),
-    db.select().from(followupComments).innerJoin(followups, eq(followupComments.followupId, followups.id)).where(isNull(followups.deletedAt)).then(r => r.map(x => x.followup_comments)).then(r => r.sort((a, b) => +b.createdAt - +a.createdAt || b.id - a.id)),
+    // Only the NEWEST comment of each task (the task list previews it). The full thread loads on demand via listFollowupComments.
+    db.selectDistinctOn([followupComments.followupId], getTableColumns(followupComments)).from(followupComments)
+      .innerJoin(followups, eq(followupComments.followupId, followups.id)).where(isNull(followups.deletedAt))
+      .orderBy(followupComments.followupId, desc(followupComments.createdAt), desc(followupComments.id))
+      .then(r => r.sort((a, b) => +b.createdAt - +a.createdAt || b.id - a.id)),
     db.select().from(followupRecurrence),
     db.select().from(personalCategories).orderBy(asc(personalCategories.name)),
     db.select().from(noteCategories).orderBy(asc(noteCategories.name)),
     db.select().from(workspaceNotes).where(isNull(workspaceNotes.deletedAt)).orderBy(desc(workspaceNotes.pinned), desc(workspaceNotes.updatedAt), desc(workspaceNotes.id)),
   ]);
-  return { companies: companyRows, projects: projectRows, contacts: contactRows, activities: activityRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows, personalCategories: categoryRows, noteCategories: noteCategoryRows, workspaceNotes: workspaceNoteRows };
+  return { companies: companyRows, projects: projectRows, contacts: contactRows, followups: followupRows, files: fileRows, followupComments: commentRows, followupRecurrences: recurrenceRows, personalCategories: categoryRows, noteCategories: noteCategoryRows, workspaceNotes: workspaceNoteRows };
+}
+
+/** Timeline of one project, newest first. Loaded on demand (the dashboard payload no longer carries every activity of every project). */
+export async function listProjectActivities(projectId: number) {
+  return db.select().from(activities).where(and(eq(activities.projectId, projectId), isNull(activities.deletedAt))).orderBy(desc(activities.createdAt), desc(activities.id));
 }
 
 export async function listProjects(filter: { status?: string; search?: string } = {}) {

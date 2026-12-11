@@ -27,6 +27,7 @@ import { BRAND } from "@/lib/brand";
 import { NOTE_CATEGORIES, PERSONAL_CATEGORIES, PRIORITIES, PROJECT_COLORS, RECURRENCE_FREQS, TASK_STATUSES, WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceFilter, type WorkspaceType } from "@/lib/constants";
 import { digits, formatDate, formatToday, relativeLabel, todayISO } from "@/lib/dates";
 import { normalizeSearch } from "@/lib/tags";
+import { useLazyList } from "@/lib/use-lazy-list";
 
 type Company = { id: number; name: string; industry: string; phone: string; email: string; website: string; address: string; notes: string; monthlyCapHours: number | null; approvalNotRequired: boolean; legalName: string; nationalId: string; economicCode: string; registrationNo: string; postalCode: string; invoicePrefix: string; createdAt: string };
 type Project = { id: number; companyId: number | null; name: string; client: string; description: string; status: string; progress: number; dueDate: string; color: string; contractAmount: number | null; contractTitle: string; createdAt: string };
@@ -34,14 +35,16 @@ type Contact = { id: number; projectId: number | null; companyId: number | null;
 type ActivityItem = { id: number; projectId: number; kind: string; title: string; content: string; createdAt: string };
 type Followup = SheetTask;
 type StoredFile = { id: number; projectId: number; name: string; mime: string; category: string; createdAt: string };
+/** Lookups across ALL time entries; the dashboard itself only preloads the most recent months of entries. */
+type TimeMeta = { months: string[]; people: string[]; tags: string[] };
 type FollowupComment = { id: number; followupId: number; body: string; createdAt: string };
 type NoteCategoryRow = { id: number; name: string };
-type Data = { followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; noteCategories: NoteCategoryRow[]; workspaceNotes: WorkspaceNoteRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; activities: ActivityItem[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
+type Data = { followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; noteCategories: NoteCategoryRow[]; workspaceNotes: WorkspaceNoteRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; timeMeta: TimeMeta; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
 type Section = "projects" | "companies" | "followups" | "notes" | "hours" | "accounting" | "contacts" | "mcp";
 type Modal = "time" | "clientUser" | "company" | "project" | "contact" | "activity" | "followup" | "file" | null;
 type FollowupRecurrence = { id: number; templateFollowupId: number; freq: string; interval: number; byWeekday: number[]; byJalaliDay: number; until: string; lastExpandedOn: string };
 type PersonalCategoryRow = { id: number; name: string };
-const empty: Data = { followupComments: [], followupRecurrences: [], personalCategories: [], noteCategories: [], workspaceNotes: [], companies: [], projects: [], contacts: [], activities: [], followups: [], files: [], timeEntries: [], clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
+const empty: Data = { followupComments: [], followupRecurrences: [], personalCategories: [], noteCategories: [], workspaceNotes: [], companies: [], projects: [], contacts: [], followups: [], files: [], timeEntries: [], timeMeta: { months: [], people: [], tags: [] }, clientUsers: [], reportComments: [], reportApprovals: [], reportEmails: [], mailConfigured: false, seller: { name: "", personKind: "حقیقی", nationalId: "", economicCode: "", registrationNo: "", address: "", postalCode: "", phone: "", email: "", bankName: "", accountNo: "", iban: "", vatRegistered: false, footerNote: "" }, milestones: [], invoices: [], payments: [], receivedItems: [], balances: [] };
 const colors = PROJECT_COLORS;
 const byDue = (a: Followup, b: Followup) => (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
 const taskWorkspace = (t: Followup) => (t.workspaceType ?? WORKSPACE_BUSINESS) as WorkspaceType;
@@ -100,7 +103,6 @@ export default function HomePage() {
   const [busy, setBusy] = useState(false);
   const [draggingFile, setDraggingFile] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now()); // so snoozed tasks reappear in the sidebar count
-  useEffect(() => { const timer = setInterval(() => setNowMs(Date.now()), 30_000); return () => clearInterval(timer); }, []);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -188,6 +190,15 @@ export default function HomePage() {
   const workspaceCrumb = workspace === WORKSPACE_PERSONAL ? "شخصی" : workspace === WORKSPACE_BUSINESS ? "کار" : "همه";
   const WorkspaceRailIcon = workspace === WORKSPACE_PERSONAL ? User : workspace === WORKSPACE_BUSINESS ? Briefcase : Layers;
   const followupsNavLabel = workspace === WORKSPACE_PERSONAL ? "کارهای شخصی" : workspace === WORKSPACE_ALL ? "همه تسک‌ها" : "تسک‌ها";
+  // A tick re-renders this (very large) page, so only schedule one for the next moment a snoozed task wakes up (was: every 30s unconditionally).
+  useEffect(() => {
+    const now = Date.now();
+    let next = Infinity;
+    for (const t of data.followups) { const at = t.snoozedUntil ? +new Date(t.snoozedUntil) : 0; if (at > now && !t.isDone && at < next) next = at; }
+    if (next === Infinity) return;
+    const timer = setTimeout(() => setNowMs(Date.now()), Math.min(next - now + 250, 2_147_000_000));
+    return () => clearTimeout(timer);
+  }, [data.followups, nowMs]);
   const migrationCandidates = useMemo(() => data.followups.filter(t => isBiz(t) && !t.projectId && !t.companyId), [data.followups]);
   const migrationOpen = migrationManual !== null ? migrationManual : (!loading && migrationCandidates.length > 0 && !migrationDismissed);
   const businessFollowups = useMemo(() => data.followups.filter(t => isBiz(t)), [data.followups]);
@@ -251,9 +262,10 @@ export default function HomePage() {
   }
   const replyToClient = (body: string, month: string) => action("comment.reply", { companyId, month, body }, "پاسخ ثبت شد");
   const acc = useAccounting(data, data.companies, data.projects, msg => { void load(); setToast(msg); setError(""); }, setError);
-  const people = [...new Set(data.timeEntries.map(e => e.person))].sort();
-  const tagCounts = new Map<string, number>(); for (const e of data.timeEntries) for (const t of e.tags) tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
-  const knownTags = [...tagCounts].sort((a, b) => b[1] - a[1]).map(([t]) => t);
+  const people = data.timeMeta.people;
+  const knownTags = data.timeMeta.tags;
+  const projectActivities = useLazyList<ActivityItem>(section === "projects" && selected ? `/api/crm?scope=activities&projectId=${selected.id}` : null, "activities", data);
+  const threadComments = useLazyList<FollowupComment>(modal === "followup" && editId !== null ? `/api/crm?scope=comments&followupId=${editId}` : null, "comments", data);
 
   function navigate(next: Section) { go(next); setSearch(""); setMobileMenu(false); window.scrollTo({ top: 0 }); }
   function viewCompany(id: number) { go("companies", id); setSearch(""); window.scrollTo({ top: 0, behavior: "smooth" }); }
@@ -388,7 +400,9 @@ export default function HomePage() {
     </button>;
   }
 
-  const lastComment = (taskId: number) => data.followupComments.find(c => c.followupId === taskId)?.body;
+  // Map instead of .find() per rendered task (was O(tasks × comments) on every render).
+  const lastCommentBy = useMemo(() => { const m = new Map<number, string>(); for (const c of data.followupComments) if (!m.has(c.followupId)) m.set(c.followupId, c.body); return m; }, [data.followupComments]);
+  const lastComment = (taskId: number) => lastCommentBy.get(taskId);
   function TaskRow({ task, compact = false, hideProject = false }: { task: Followup; compact?: boolean; hideProject?: boolean }) {
     return <div className={`task-row ${compact ? "compact" : ""}`}>
       <button type="button" className={`task-check ${task.isDone ? "checked" : ""}`} aria-label={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} data-tip={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} onClick={() => action("followup.toggle", { id: task.id, isDone: !task.isDone }, task.isDone ? "پیگیری باز شد" : "پیگیری انجام شد")}>{task.isDone && <Check size={12} strokeWidth={3} />}</button>
@@ -548,7 +562,7 @@ export default function HomePage() {
             <div className="detail-main-col">
               <section className="panel detail-panel">
                 <div className="panel-head"><div><h2>تاریخچه و گفتگوها</h2><p>جلسات، تصمیم‌ها و یادداشت‌های پروژه</p></div><button type="button" className="button-soft" onClick={() => openModal("activity", { projectId: selected.id, kind: "یادداشت" })}><Plus size={16} /> ثبت مورد جدید</button></div>
-                <div className="timeline">{data.activities.filter(a => a.projectId === selected.id).length ? data.activities.filter(a => a.projectId === selected.id).map(a => <div className="timeline-item" key={a.id}><div className={`timeline-icon timeline-${a.kind === "جلسه" ? "meeting" : a.kind === "گفتگو" ? "chat" : "note"}`} aria-hidden="true">{a.kind === "جلسه" ? <UsersRound size={16} /> : a.kind === "گفتگو" ? <MessageCircle size={16} /> : <FileText size={16} />}</div><div className="timeline-body"><div className="timeline-top"><strong>{a.title}</strong><span>{formatDate(a.createdAt)}</span></div><span className="activity-kind">{a.kind}</span>{a.content && <p>{a.content}</p>}</div><button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${a.title}`} data-tip="حذف" onClick={() => void remove("activity", a.id, a.title)}><Trash2 size={15} /></button></div>) : <EmptyState icon={MessageCircle} title="هنوز چیزی ثبت نشده" text="نتایج جلسات، گفتگوها و نکات مهم را اینجا ثبت کنید." />}</div>
+                <div className="timeline">{projectActivities === null ? <div className="loading-state loading-compact"><Loader size={24} /></div> : projectActivities.length ? projectActivities.map(a => <div className="timeline-item" key={a.id}><div className={`timeline-icon timeline-${a.kind === "جلسه" ? "meeting" : a.kind === "گفتگو" ? "chat" : "note"}`} aria-hidden="true">{a.kind === "جلسه" ? <UsersRound size={16} /> : a.kind === "گفتگو" ? <MessageCircle size={16} /> : <FileText size={16} />}</div><div className="timeline-body"><div className="timeline-top"><strong>{a.title}</strong><span>{formatDate(a.createdAt)}</span></div><span className="activity-kind">{a.kind}</span>{a.content && <p>{a.content}</p>}</div><button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${a.title}`} data-tip="حذف" onClick={() => void remove("activity", a.id, a.title)}><Trash2 size={15} /></button></div>) : <EmptyState icon={MessageCircle} title="هنوز چیزی ثبت نشده" text="نتایج جلسات، گفتگوها و نکات مهم را اینجا ثبت کنید." />}</div>
               </section>
               <ContractPanel project={selected} data={data} api={acc} />
               {data.receivedItems.some(r => r.projectId === selected.id || r.companyId === selected.companyId) && <ReceivedPanel project={selected} data={data} api={acc} />}
@@ -666,7 +680,7 @@ export default function HomePage() {
           </div>
           <TaskSheet mode={workspace === WORKSPACE_PERSONAL ? "personal" : workspace === WORKSPACE_ALL ? "all" : "business"} tasks={workspace === WORKSPACE_PERSONAL ? personalFollowups : workspace === WORKSPACE_ALL ? allFollowups : businessFollowups} projects={data.projects} companies={data.companies} comments={data.followupComments} personalCategoryNames={personalCategoryNames} act={action} onEdit={editFollowup} onRemove={t => void remove("followup", t.id, t.title)} onOpenProject={viewProject} />
         </> : section === "accounting" ? <AccountingSection data={data} companies={data.companies} api={acc} />
-        : section === "hours" ? <HoursSection entries={data.timeEntries} companies={data.companies} onAdd={() => newTime()} onEdit={editTime} onDelete={e => void remove("timeEntry", e.id, `${e.person} · ${formatDate(e.workDate)}`)} />
+        : section === "hours" ? <HoursSection entries={data.timeEntries} months={data.timeMeta.months} people={data.timeMeta.people} tags={data.timeMeta.tags} refreshKey={data} companies={data.companies} onAdd={() => newTime()} onEdit={editTime} onDelete={e => void remove("timeEntry", e.id, `${e.person} · ${formatDate(e.workDate)}`)} />
         : section === "mcp" ? <McpSection onCopied={setToast} />
         : <>
           <div className="page-heading">
@@ -912,7 +926,7 @@ export default function HomePage() {
                 </div>
               </form>
             )}
-            {taskDetail && <TaskConversation key={editId} comments={data.followupComments.filter(comment => comment.followupId === editId)} busy={busy} onSend={addFollowupComment} onRemove={removeFollowupComment} />}
+            {taskDetail && <TaskConversation key={editId} comments={threadComments ?? data.followupComments.filter(comment => comment.followupId === editId)} busy={busy} onSend={addFollowupComment} onRemove={removeFollowupComment} />}
           </div>
         </div>
       </Frame>

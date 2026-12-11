@@ -12,8 +12,16 @@ const secret = () => {
   return value;
 };
 
+// The proxy verifies the session on every request (pages, assets-less API calls, MCP): import the key once per secret, not once per call.
+let cachedKey: { secret: string; key: Promise<CryptoKey> } | null = null;
+function hmacKey() {
+  const s = secret();
+  if (cachedKey?.secret !== s) cachedKey = { secret: s, key: crypto.subtle.importKey("raw", encoder.encode(s), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]) };
+  return cachedKey.key;
+}
+
 async function hmac(value: string) {
-  const key = await crypto.subtle.importKey("raw", encoder.encode(secret()), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await hmacKey();
   const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
   return Array.from(new Uint8Array(sig), b => b.toString(16).padStart(2, "0")).join("");
 }

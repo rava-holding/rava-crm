@@ -1,11 +1,11 @@
 import { createHash, randomBytes } from "node:crypto";
 import { db } from "@/db";
-import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import { activities, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
 import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
-import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, monthLabel, normalizeMonth, parseDuration, periodRange, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
-import { TASK_CANCELLED, TASK_ON_HOLD, WORKSPACE_BUSINESS } from "@/lib/constants";
+import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, jalaliMonthRange, monthLabel, normalizeMonth, parseDuration, periodRange, shiftMonth, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
+import { DASHBOARD_TIME_MONTHS, TASK_CANCELLED, TASK_ON_HOLD, WORKSPACE_BUSINESS } from "@/lib/constants";
 import { assertBusinessFollowup } from "@/lib/crm";
 
 // Time tracking, the client portal (users, approvals, comments, shared tasks) and the weekly report data.
@@ -76,6 +76,8 @@ export async function listTimeEntries(f: TimeFilter = {}) {
   if (f.person) conditions.push(eq(timeEntries.person, f.person));
   if (from) conditions.push(gte(timeEntries.workDate, from));
   if (to) conditions.push(lte(timeEntries.workDate, to));
+  const range = month ? jalaliMonthRange(month) : null;
+  if (range) conditions.push(gte(timeEntries.workDate, range.from), lte(timeEntries.workDate, range.to));
   const rows = await db.select({ entry: timeEntries, projectName: projects.name, companyId: projects.companyId, companyName: companies.name })
     .from(timeEntries).innerJoin(projects, eq(timeEntries.projectId, projects.id)).leftJoin(companies, eq(projects.companyId, companies.id))
     .where(and(...conditions))
@@ -151,10 +153,16 @@ export function buildSections(entries: Entry[], by: SectionBy): ReportSection[] 
 
 /** Every tag already used (most used first), for suggestions. */
 export async function listTags() {
-  const entries = await listTimeEntries();
-  const map = new Map<string, number>();
-  for (const e of entries) for (const t of e.tags) map.set(t, (map.get(t) ?? 0) + 1);
-  return [...map].sort((a, b) => b[1] - a[1]).map(([name, uses]) => ({ name, uses }));
+  // Aggregated in Postgres: no need to ship every time entry to Node just to count tags.
+  const { rows } = await db.execute<{ name: string; uses: number }>(sql`
+    select t.name, count(*)::int as uses
+    from ${timeEntries} e
+    join ${projects} p on p.id = e.project_id and p.deleted_at is null
+    cross join lateral unnest(e.tags) as t(name)
+    where e.deleted_at is null
+    group by t.name
+    order by uses desc, t.name`);
+  return rows.map(r => ({ name: r.name, uses: Number(r.uses) }));
 }
 
 export async function getTimeSummary(companyId: number, month?: string, tag?: string) {
@@ -179,7 +187,7 @@ export async function getTimeSummary(companyId: number, month?: string, tag?: st
 
 /** Minutes logged this Jalali month per company id (for company lists). */
 export async function monthMinutesByCompany(month = currentMonth()) {
-  const entries = await listTimeEntries();
+  const entries = await listTimeEntries({ month });
   const map: Record<number, number> = {};
   for (const e of entries) if (e.companyId && jalaliMonth(e.workDate) === month) map[e.companyId] = (map[e.companyId] ?? 0) + e.minutes;
   return map;
@@ -472,13 +480,40 @@ export async function lastReportEmail(companyId: number) {
 
 /* ---------- admin data for the web app ---------- */
 
-export async function getPortalAdminData() {
-  const [entries, users, comments, approvals, emails] = await Promise.all([
-    listTimeEntries(),
-    db.select().from(clientUsers).orderBy(asc(clientUsers.id)),
-    db.select().from(reportComments).orderBy(asc(reportComments.createdAt)),
-    db.select().from(reportApprovals).orderBy(desc(reportApprovals.approvedAt)),
-    db.select().from(reportEmails).orderBy(desc(reportEmails.sentAt)),
+/** How many report-thread comments per company the company page shows. */
+const THREAD_COMMENTS = 12;
+
+/** Jalali month key ("1405-08") of a Gregorian ISO date. */
+export const jalaliMonthOf = jalaliMonth;
+
+/** Small lookups the UI needs across ALL time entries (month picker, person/tag suggestions) without loading every entry. */
+export async function timeMeta() {
+  const [dates, people, tags] = await Promise.all([
+    db.selectDistinct({ d: timeEntries.workDate }).from(timeEntries).innerJoin(projects, and(eq(timeEntries.projectId, projects.id), isNull(projects.deletedAt))).where(isNull(timeEntries.deletedAt)),
+    db.selectDistinct({ p: timeEntries.person }).from(timeEntries).innerJoin(projects, and(eq(timeEntries.projectId, projects.id), isNull(projects.deletedAt))).where(isNull(timeEntries.deletedAt)),
+    listTags(),
   ]);
-  return { timeEntries: entries, clientUsers: users, reportComments: comments, reportApprovals: approvals, reportEmails: emails };
+  return {
+    months: [...new Set(dates.map(r => jalaliMonth(r.d)))].sort().reverse(),
+    people: people.map(r => r.p).sort(),
+    tags: tags.map(t => t.name), // most used first
+  };
+}
+
+export async function getPortalAdminData() {
+  const windowStart = jalaliMonthRange(shiftMonth(currentMonth(), -(DASHBOARD_TIME_MONTHS - 1)))?.from;
+  const ranked = db.select({ ...getTableColumns(reportComments), rn: sql<number>`row_number() over (partition by ${reportComments.companyId} order by ${reportComments.createdAt} desc, ${reportComments.id} desc)`.as("rn") }).from(reportComments).as("ranked");
+  const [entries, meta, users, threads, approvals, lastEmails] = await Promise.all([
+    listTimeEntries({ from: windowStart }),
+    timeMeta(),
+    db.select().from(clientUsers).orderBy(asc(clientUsers.id)),
+    // Only the visible tail of each company's thread (it used to ship every comment ever written).
+    db.select().from(ranked).where(lte(ranked.rn, THREAD_COMMENTS)).orderBy(asc(ranked.createdAt), asc(ranked.id)),
+    db.select().from(reportApprovals).orderBy(desc(reportApprovals.approvedAt)),
+    // The UI only shows the most recent report email per company.
+    db.selectDistinctOn([reportEmails.companyId]).from(reportEmails).orderBy(reportEmails.companyId, desc(reportEmails.sentAt), desc(reportEmails.id)),
+  ]);
+  const comments = threads.map(({ rn: _rn, ...c }) => c);
+  const emails = lastEmails.sort((a, b) => +b.sentAt - +a.sentAt || b.id - a.id);
+  return { timeEntries: entries, timeMeta: meta, clientUsers: users, reportComments: comments, reportApprovals: approvals, reportEmails: emails };
 }

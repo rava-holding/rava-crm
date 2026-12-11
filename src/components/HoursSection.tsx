@@ -5,24 +5,33 @@ import { Clock3, Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { Select } from "@/components/Select";
 import { TagChips } from "@/components/TagInput";
 import type { TimeEntry } from "@/components/portal-types";
-import { currentMonth, digits, formatDate, formatHours, jalaliMonth, monthLabel } from "@/lib/dates";
+import { currentMonth, digits, formatDate, formatHours, jalaliMonth, monthLabel, shiftMonth } from "@/lib/dates";
+import { DASHBOARD_TIME_MONTHS } from "@/lib/constants";
+import { useLazyList } from "@/lib/use-lazy-list";
+import { Loader } from "@/components/Loader";
 
 type Props = {
-  entries: TimeEntry[]; companies: { id: number; name: string }[];
+  /** Entries of the most recent months (what the dashboard preloads). Older months are fetched when picked. */
+  entries: TimeEntry[]; months: string[]; people: string[]; tags: string[]; refreshKey: unknown; companies: { id: number; name: string }[];
   onAdd: () => void; onEdit: (e: TimeEntry) => void; onDelete: (e: TimeEntry) => void;
 };
 
 /** The «ساعت‌ها» page: all logged time, filtered by month, company, tag and person. */
-export function HoursSection({ entries, companies, onAdd, onEdit, onDelete }: Props) {
+export function HoursSection({ entries: recent, months: knownMonths, people: knownPeople, tags: knownTags, refreshKey, companies, onAdd, onEdit, onDelete }: Props) {
   const UNTAGGED = "بدون برچسب";
   const [month, setMonth] = useState(currentMonth());
   const [company, setCompany] = useState("");
   const [person, setPerson] = useState("");
   const [tag, setTag] = useState("");
 
-  const months = useMemo(() => [...new Set([currentMonth(), ...entries.map(e => jalaliMonth(e.workDate))])].sort().reverse(), [entries]);
-  const people = useMemo(() => [...new Set(entries.map(e => e.person))].sort(), [entries]);
-  const tags = useMemo(() => [...new Set(entries.flatMap(e => e.tags))].sort(), [entries]);
+  const months = useMemo(() => [...new Set([currentMonth(), ...knownMonths])].sort().reverse(), [knownMonths]);
+  const people = knownPeople;
+  const tags = useMemo(() => [...knownTags].sort(), [knownTags]);
+  // Recent months are already in memory; picking an older one fetches just that month.
+  const preloaded = month >= shiftMonth(currentMonth(), -(DASHBOARD_TIME_MONTHS - 1));
+  const older = useLazyList<TimeEntry>(preloaded ? null : `/api/crm?scope=time&month=${month}`, "timeEntries", refreshKey);
+  const entries = preloaded ? recent : older ?? [];
+  const loadingMonth = !preloaded && older === null;
   const rows = entries.filter(e => jalaliMonth(e.workDate) === month && (!company || String(e.companyId) === company) && (!person || e.person === person) && (!tag || (tag === UNTAGGED ? e.tags.length === 0 : e.tags.includes(tag))));
   const total = rows.reduce((a, e) => a + e.minutes, 0);
   const by = (key: (e: TimeEntry) => string) => { const m = new Map<string, number>(); for (const e of rows) m.set(key(e), (m.get(key(e)) ?? 0) + e.minutes); return [...m].sort((a, b) => b[1] - a[1]); };
@@ -60,7 +69,7 @@ export function HoursSection({ entries, companies, onAdd, onEdit, onDelete }: Pr
     </div>
 
     <section className="panel detail-panel">
-      {rows.length ? <div className="cp-table-wrap"><table className="cp-table">
+      {loadingMonth ? <div className="loading-state loading-compact"><Loader size={26} /></div> : rows.length ? <div className="cp-table-wrap"><table className="cp-table">
         <thead><tr><th>تاریخ</th><th>نفر</th><th>پروژه</th><th>ساعت</th><th>شرح کار</th><th className="th-actions"><span className="sr-only">عملیات</span></th></tr></thead>
         <tbody>
           {rows.map(e => <tr key={e.id}>

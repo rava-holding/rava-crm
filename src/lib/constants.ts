@@ -30,3 +30,6 @@ export const INVOICE_STATUSES = ["پیش‌نویس", "صادرشده", "پرد�
 export const PAYMENT_METHODS = ["واریز", "چک", "نقد"] as const;
 export const RECEIVED_KINDS = ["کالا", "خدمات"] as const; // what we get from a barter partner
 export const SELLER_KINDS = ["حقیقی", "حقوقی"] as const;
+
+/** How many Jalali months of time entries the dashboard preloads (current + previous ones). Older months load on demand (`/api/crm?scope=time`). */
+export const DASHBOARD_TIME_MONTHS = 6;
