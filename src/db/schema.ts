@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { type AnyPgColumn, bigint, boolean, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { type AnyPgColumn, bigint, boolean, index, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
 const rial = (name: string) => bigint(name, { mode: "number" });
@@ -41,7 +41,7 @@ export const projects = pgTable("projects", {
   contractTitle: text("contract_title").notNull().default(""),
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("projects_company_idx").on(t.companyId).where(sql`deleted_at is null`)]);
 
 export const contacts = pgTable("contacts", {
   id: serial("id").primaryKey(),
@@ -54,7 +54,7 @@ export const contacts = pgTable("contacts", {
   email: text("email").notNull().default(""),
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("contacts_project_idx").on(t.projectId), index("contacts_company_idx").on(t.companyId)]);
 
 export const activities = pgTable("activities", {
   id: serial("id").primaryKey(),
@@ -64,7 +64,7 @@ export const activities = pgTable("activities", {
   content: text("content").notNull().default(""),
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("activities_project_created_idx").on(t.projectId, t.createdAt.desc(), t.id.desc()).where(sql`deleted_at is null`)]);
 
 export const followups = pgTable("followups", {
   id: serial("id").primaryKey(),
@@ -99,7 +99,13 @@ export const followups = pgTable("followups", {
   deletedAt: timestamp("deleted_at"),
   completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [
+  index("followups_project_idx").on(t.projectId).where(sql`deleted_at is null`),
+  index("followups_company_idx").on(t.companyId).where(sql`deleted_at is null`),
+  index("followups_parent_idx").on(t.parentId),
+  index("followups_workspace_idx").on(t.workspaceType, t.isDone, t.dueDate).where(sql`deleted_at is null`),
+  index("followups_recurrence_rule_due_idx").on(t.recurrenceRuleId, t.dueDate).where(sql`deleted_at is null`),
+]);
 
 // Internal, timestamped log on a follow-up ("called them, they'll answer Sunday"). Never shown to the client.
 export const followupRecurrence = pgTable("followup_recurrence", {
@@ -149,7 +155,7 @@ export const followupComments = pgTable("followup_comments", {
   followupId: integer("followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),
   body: text("body").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("followup_comments_followup_idx").on(t.followupId, t.createdAt.desc(), t.id.desc())]);
 
 export const files = pgTable("files", {
   id: serial("id").primaryKey(),
@@ -160,7 +166,7 @@ export const files = pgTable("files", {
   deletedAt: timestamp("deleted_at"),
   category: text("category").notNull().default("فایل"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("files_project_idx").on(t.projectId).where(sql`deleted_at is null`)]);
 
 export const timeEntries = pgTable("time_entries", {
   id: serial("id").primaryKey(),
@@ -174,7 +180,10 @@ export const timeEntries = pgTable("time_entries", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   deletedAt: timestamp("deleted_at"),
-});
+}, t => [
+  index("time_entries_project_date_idx").on(t.projectId, t.workDate).where(sql`deleted_at is null`),
+  index("time_entries_work_date_idx").on(t.workDate).where(sql`deleted_at is null`),
+]);
 
 export const clientUsers = pgTable("client_users", {
   id: serial("id").primaryKey(),
@@ -205,7 +214,7 @@ export const reportApprovals = pgTable("report_approvals", {
   approverEmail: text("approver_email").notNull().default(""),
   approvedMinutes: integer("approved_minutes").notNull(),
   approvedAt: timestamp("approved_at").notNull().defaultNow(),
-});
+}, t => [index("report_approvals_company_month_idx").on(t.companyId, t.month)]);
 
 export const reportComments = pgTable("report_comments", {
   id: serial("id").primaryKey(),
@@ -218,7 +227,7 @@ export const reportComments = pgTable("report_comments", {
   clientUserId: integer("client_user_id").references(() => clientUsers.id, { onDelete: "set null" }),
   body: text("body").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("report_comments_company_idx").on(t.companyId, t.createdAt), index("report_comments_entry_idx").on(t.entryId), index("report_comments_task_idx").on(t.taskId)]);
 
 export const reportEmails = pgTable("report_emails", {
   id: serial("id").primaryKey(),
@@ -229,7 +238,7 @@ export const reportEmails = pgTable("report_emails", {
   totalMinutes: integer("total_minutes").notNull(),
   note: text("note").notNull().default(""),
   sentAt: timestamp("sent_at").notNull().defaultNow(),
-});
+}, t => [index("report_emails_company_sent_idx").on(t.companyId, t.sentAt.desc())]);
 
 // Owner password set through «فراموشی رمز عبور»; when present it replaces ADMIN_PASSWORD from the env.
 export const adminSettings = pgTable("admin_settings", {
@@ -281,7 +290,7 @@ export const paymentMilestones = pgTable("payment_milestones", {
   dueDate: text("due_date").notNull().default(""),
   sort: integer("sort").notNull().default(0),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("payment_milestones_project_idx").on(t.projectId)]);
 
 export type InvoiceParty = Record<string, string>;
 
@@ -303,7 +312,11 @@ export const invoices = pgTable("invoices", {
   buyerSnapshot: jsonb("buyer_snapshot").$type<InvoiceParty>(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
-});
+}, t => [
+  index("invoices_company_idx").on(t.companyId).where(sql`deleted_at is null`),
+  index("invoices_project_idx").on(t.projectId).where(sql`deleted_at is null`),
+  index("invoices_issue_date_idx").on(t.issueDate.desc(), t.id.desc()).where(sql`deleted_at is null`),
+]);
 
 export const invoiceLines = pgTable("invoice_lines", {
   id: serial("id").primaryKey(),
@@ -314,7 +327,7 @@ export const invoiceLines = pgTable("invoice_lines", {
   discount: rial("discount").notNull().default(0),
   vat: rial("vat").notNull().default(0),
   sort: integer("sort").notNull().default(0),
-});
+}, t => [index("invoice_lines_invoice_idx").on(t.invoiceId)]);
 
 // Amounts the buyer keeps back from the payable total (e.g. 5% social-security on the services share).
 export const invoiceDeductions = pgTable("invoice_deductions", {
@@ -325,7 +338,7 @@ export const invoiceDeductions = pgTable("invoice_deductions", {
   // Held by the buyer and paid back later (e.g. after the social-security clearance).
   refundable: boolean("refundable").notNull().default(true),
   sort: integer("sort").notNull().default(0),
-});
+}, t => [index("invoice_deductions_invoice_idx").on(t.invoiceId)]);
 
 // Barter: goods or services we RECEIVE from a company (e.g. gamepads from Tribune), in rials. total = quantity × unitPrice.
 export const receivedItems = pgTable("received_items", {
@@ -341,7 +354,7 @@ export const receivedItems = pgTable("received_items", {
   deletedAt: timestamp("deleted_at"),
   note: text("note").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [index("received_items_company_idx").on(t.companyId).where(sql`deleted_at is null`)]);
 
 export const payments = pgTable("payments", {
   id: serial("id").primaryKey(),
@@ -355,7 +368,11 @@ export const payments = pgTable("payments", {
   deletedAt: timestamp("deleted_at"),
   note: text("note").notNull().default(""),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+}, t => [
+  index("payments_company_idx").on(t.companyId).where(sql`deleted_at is null`),
+  index("payments_invoice_idx").on(t.invoiceId).where(sql`deleted_at is null`),
+  index("payments_project_idx").on(t.projectId).where(sql`deleted_at is null`),
+]);
 
 /* ---------- deletion safety ---------- */
 
@@ -368,7 +385,7 @@ export const auditLog = pgTable("audit_log", {
   entity: text("entity").notNull(),
   entityId: integer("entity_id").notNull(),
   snapshot: jsonb("snapshot").$type<Record<string, unknown>>(),
-});
+}, t => [index("audit_log_entity_idx").on(t.entity, t.entityId)]);
 
 // Single-use nonces of confirm_token (the MCP handler is stateless, so use is recorded here).
 export const mcpConfirmUsed = pgTable("mcp_confirm_used", {

@@ -113,6 +113,23 @@ export function monthLabel(key: string) {
 
 export const currentMonth = () => jalaliMonth(todayISO());
 
+/** "1405-08" shifted by `delta` months ("1405-01", -1 → "1404-12"). */
+export function shiftMonth(key: string, delta: number) {
+  const [y, m] = key.split("-").map(Number);
+  const index = y * 12 + (m - 1) + delta;
+  return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+}
+
+/**
+ * Gregorian range covering a Jalali month key, usable as an indexed SQL pre-filter on text date columns.
+ * `to` is the first day of the NEXT month (inclusive on purpose): callers still apply the exact `jalaliMonth()` check.
+ */
+export function jalaliMonthRange(key: string) {
+  if (!/^\d{4}-\d{2}$/.test(key)) return null;
+  const from = normalizeDate(`${key}-01`), to = normalizeDate(`${shiftMonth(key, 1)}-01`);
+  return from && to ? { from, to } : null;
+}
+
 /** Iranian week: Saturday → Friday. Returns Gregorian ISO dates of the week containing `date`. */
 export function weekRange(date: string) {
   const d = toDate(date);

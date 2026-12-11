@@ -17,7 +17,9 @@ export const pool =
     connectionString: databaseUrl,
     // `timestamp` columns have no zone and Drizzle reads them as UTC, so store them in UTC too.
     options: "-c timezone=UTC",
-    max: 5,
+    // 5 connections starved the dashboard load (it fans out ~12 parallel queries) as soon as two requests overlapped.
+    max: Number(process.env.DB_POOL_MAX) || 10,
+    idleTimeoutMillis: 30_000,
   });
 
 if (process.env.NODE_ENV !== "production") {

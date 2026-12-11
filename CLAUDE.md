@@ -35,6 +35,13 @@ The identity of Rava's execution team members (`time_entries.person`, `byPerson`
 ## Email (Exchange / Outlook Web)
 Report and login emails are opened in Exchange/OWA by clients (e.g. Yektanet), not just Gmail. Before changing `src/lib/email.ts` / `weekly.ts` or sending any email, read `.claude/rules/email-exchange-compat.mdc`: table-based boxes (no `div` cards), `dir="rtl"` on every element, inline styles only, Jalali dates as `۱۰ آبان ۱۴۰۵` (never slash dates), absolute non-localhost links, PNG logo, always a plain-text part, and send a review copy to the owner and open it in OWA before any client send.
 
+## Performance rules (see `docs/performance-report.md`)
+- `GET /api/crm` is the dashboard payload and is re-fetched after every save: **never add unbounded per-row collections to it.** Big/growing data is lazy: project activities (`?scope=activities`), a task's full thread (`?scope=comments`), time entries older than `DASHBOARD_TIME_MONTHS` (`?scope=time&month=`). Use `useLazyList` in the UI.
+- New tables need indexes on every FK / soft-delete filter / sort column in `src/db/schema.ts` **and** an idempotent SQL file in `drizzle/` (`CREATE INDEX IF NOT EXISTS`).
+- No queries inside loops: batch with `inArray`, join, or group in Maps. Filter dates/months in SQL (`jalaliMonthRange`), not after loading everything.
+- Reads must not do per-row writes; recurrence expansion is single-flight + advisory-locked and must stay one query when idle.
+- `src/lib/__tests__/performance.test.ts` guards query counts and payload shape; benchmark with `scripts/perf/seed.sql` + `scripts/perf/bench.mjs` (never on production).
+
 ## Other conventions
 - **Local dev**: `npm run dev` on port 3000. Environment settings are in git-ignored `.env.local`. A password reset stored in `admin_settings` overrides `ADMIN_PASSWORD`; do not assume the environment password works. `.env*` is stripped from the deploy bundle, so it never reaches production. If Turbopack serves stale CSS after edits, restart the dev server (and remove `.next` if it persists).
 - UI text and replies to the user are in Persian; dates shown in Shamsi (`src/lib/dates.ts`).

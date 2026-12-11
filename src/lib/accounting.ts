@@ -270,10 +270,15 @@ async function withDetails(rows: InvoiceRow[]) {
     db.select({ id: companies.id, name: companies.name }).from(companies).where(inArray(companies.id, [...new Set(rows.map(r => r.companyId))])),
     db.select({ id: projects.id, name: projects.name }).from(projects).where(inArray(projects.id, [...new Set(rows.map(r => r.projectId).filter((x): x is number => !!x))].concat(0))),
   ]);
+  // Group once (Maps) instead of filter()/find() per invoice, which was O(invoices × rows).
+  const groupBy = <T, K>(xs: T[], key: (x: T) => K) => { const m = new Map<K, T[]>(); for (const x of xs) { const k = key(x); const a = m.get(k); if (a) a.push(x); else m.set(k, [x]); } return m; };
+  const linesBy = groupBy(lines, x => x.invoiceId), dedBy = groupBy(deductions, x => x.invoiceId);
+  const paidBy = new Map<number | null, number>();
+  for (const p of paid) paidBy.set(p.invoiceId, (paidBy.get(p.invoiceId) ?? 0) + p.amount);
+  const companyName = new Map(companyRows.map(c => [c.id, c.name])), projectName = new Map(projectRows.map(p => [p.id, p.name]));
   return rows.map(r => {
-    const l = lines.filter(x => x.invoiceId === r.id), d = deductions.filter(x => x.invoiceId === r.id);
-    const paidSum = paid.filter(p => p.invoiceId === r.id).reduce((s, p) => s + p.amount, 0);
-    return { ...r, companyName: companyRows.find(c => c.id === r.companyId)?.name ?? "", projectName: projectRows.find(p => p.id === r.projectId)?.name ?? "", lines: l, deductions: d, totals: invoiceTotals(l, d, paidSum) };
+    const l = linesBy.get(r.id) ?? [], d = dedBy.get(r.id) ?? [];
+    return { ...r, companyName: companyName.get(r.companyId) ?? "", projectName: (r.projectId != null ? projectName.get(r.projectId) : undefined) ?? "", lines: l, deductions: d, totals: invoiceTotals(l, d, paidBy.get(r.id) ?? 0) };
   });
 }
 export type InvoiceDetail = Awaited<ReturnType<typeof withDetails>>[number];
@@ -409,13 +414,14 @@ export async function listReceivedItems(filter: { companyId?: number; projectId?
  * Per company and project: contract amount, what was invoiced (issued or paid, not drafts or void), what the client
  * keeps back (refundable deductions), what was received, what is due now on issued invoices, and what is left on the contract.
  */
-export async function balances(companyId?: number) {
+export async function balances(companyId?: number, preloaded: { invoices?: InvoiceDetail[]; payments?: typeof payments.$inferSelect[]; receivedItems?: Awaited<ReturnType<typeof listReceivedItems>> } = {}) {
+  // `preloaded` lets getAccountingData reuse the lists it already fetched (they used to be queried twice per dashboard load).
   const [companyRows, projectRows, invoiceRows, paymentRows, receivedRows] = await Promise.all([
     db.select().from(companies).where(and(isNull(companies.deletedAt), companyId ? eq(companies.id, companyId) : undefined)).orderBy(asc(companies.name)),
     db.select().from(projects).where(and(isNull(projects.deletedAt), companyId ? eq(projects.companyId, companyId) : undefined)),
-    listInvoices({ companyId }),
-    db.select().from(payments).where(and(isNull(payments.deletedAt), companyId ? eq(payments.companyId, companyId) : undefined)),
-    listReceivedItems({ companyId }),
+    preloaded.invoices ?? listInvoices({ companyId }),
+    preloaded.payments ?? db.select().from(payments).where(and(isNull(payments.deletedAt), companyId ? eq(payments.companyId, companyId) : undefined)),
+    preloaded.receivedItems ?? listReceivedItems({ companyId }),
   ]);
   const live = invoiceRows.filter(i => i.status === ISSUED || i.status === PAID);
   const sum = (xs: number[]) => xs.reduce((s, x) => s + x, 0);
@@ -439,13 +445,14 @@ export async function balances(companyId?: number) {
 /* ---------- everything for the web app ---------- */
 
 export async function getAccountingData() {
-  const [seller, milestones, invoiceRows, paymentRows, receivedRows, balanceRows] = await Promise.all([
+  const [seller, milestones, invoiceRows, paymentRows, receivedRows] = await Promise.all([
     getSeller(),
     db.select({ m: paymentMilestones }).from(paymentMilestones).innerJoin(projects, eq(paymentMilestones.projectId, projects.id)).where(isNull(projects.deletedAt)).then(r => r.map(x => x.m)).then(r => r.sort((a, b) => a.projectId - b.projectId || a.sort - b.sort || a.id - b.id)),
     listInvoices(),
     listPayments(),
     listReceivedItems(),
-    balances(),
   ]);
+  // Reuse the rows above: balances() would otherwise re-run listInvoices (5 queries), payments and received items.
+  const balanceRows = await balances(undefined, { invoices: invoiceRows, payments: paymentRows, receivedItems: receivedRows });
   return { seller, milestones, invoices: invoiceRows, payments: paymentRows, receivedItems: receivedRows, balances: balanceRows };
 }

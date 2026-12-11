@@ -15,10 +15,22 @@ const fail = (error: unknown, fallback: string) => {
 
 export async function GET(request: NextRequest) {
   try {
-    const ws = request.nextUrl.searchParams.get("workspace");
+    const params = request.nextUrl.searchParams;
+    // Lazy, small reads for data the dashboard payload no longer carries.
+    const scope = params.get("scope");
+    if (scope === "activities") return NextResponse.json({ activities: await crm.listProjectActivities(Number(params.get("projectId")) || 0) });
+    if (scope === "comments") return NextResponse.json({ comments: await crm.listFollowupComments(Number(params.get("followupId")) || 0) });
+    if (scope === "time") {
+      const month = params.get("month") ?? "";
+      if (!/^\d{4}-\d{2}$/.test(month)) throw new crm.CrmError("ماه نامعتبر است (مثلاً 1405-08).");
+      return NextResponse.json({ timeEntries: await portal.listTimeEntries({ month }) });
+    }
+
+    const ws = params.get("workspace");
     const workspaceType = ws === "PERSONAL" || ws === "BUSINESS" ? ws : undefined;
-    const [base, extra, money, migrationCandidates] = await Promise.all([crm.getAll({ workspaceType }), portal.getPortalAdminData(), accounting.getAccountingData(), crm.listFollowupMigrationCandidates()]);
-    return NextResponse.json({ ...base, ...extra, ...money, mailConfigured: mailConfigured(), migrationCandidates });
+    // (The old `migrationCandidates` field duplicated a subset of `followups`, which the client already filters itself.)
+    const [base, extra, money] = await Promise.all([crm.getAll({ workspaceType }), portal.getPortalAdminData(), accounting.getAccountingData()]);
+    return NextResponse.json({ ...base, ...extra, ...money, mailConfigured: mailConfigured() });
   } catch (error) {
     return fail(error, "دریافت اطلاعات ممکن نشد.");
   }
