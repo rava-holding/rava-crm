@@ -3,7 +3,7 @@ import { NextRequest } from "next/server";
 import { sql } from "drizzle-orm";
 import { db } from "@/db";
 import { clientUsers, companies, followups, projects, reportComments, timeEntries } from "@/db/schema";
-import { CLIENT_COOKIE, createClientSession } from "@/lib/auth";
+import { CLIENT_COOKIE, SESSION_COOKIE, createClientSession, createSession } from "@/lib/auth";
 import { proxy } from "@/proxy";
 import { POST as mcpPost } from "@/app/api/mcp/route";
 import { GET as clientReportGet } from "@/app/api/client/report/route";
@@ -180,13 +180,15 @@ describe("client report privacy (server-side DB, APIs, proxy & MCP)", () => {
   });
 
   it("GET /api/report strips team identities by default while internal=1 keeps them for managerial views", async () => {
-    const clientJson = await (await adminReportGet(new NextRequest(`http://localhost/api/report?companyId=${companyId}&kind=week&anchor=2026-12-01&sectionBy=${encodeURIComponent("نوع")}`))).json();
+    const admin = await createSession();
+    const adminRequest = (query: string) => { const req = new NextRequest(`http://localhost/api/report?companyId=${companyId}&${query}`); req.cookies.set(SESSION_COOKIE, admin); return req; };
+    const clientJson = await (await adminReportGet(adminRequest(`kind=week&anchor=2026-12-01&sectionBy=${encodeURIComponent("نوع")}`))).json();
     expect(clientJson).not.toHaveProperty("byPerson");
     expect(clientJson.charts).not.toHaveProperty("people");
     for (const e of clientJson.entries) expect(e).not.toHaveProperty("person");
     assertNoTeamIdentities(JSON.stringify(clientJson));
 
-    const internalJson = await (await adminReportGet(new NextRequest(`http://localhost/api/report?companyId=${companyId}&kind=week&anchor=2026-12-01&internal=1`))).json();
+    const internalJson = await (await adminReportGet(adminRequest("kind=week&anchor=2026-12-01&internal=1"))).json();
     expect(internalJson.byPerson).toHaveLength(3);
     expect(internalJson.charts.people).toContain("سهم هر نفر");
     expect(internalJson.entries.map((e: { person: string }) => e.person)).toContain("محمد اجرایی");

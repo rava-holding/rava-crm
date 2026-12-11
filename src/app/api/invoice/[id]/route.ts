@@ -2,18 +2,20 @@ import { NextRequest, NextResponse } from "next/server";
 import { CrmError } from "@/lib/crm";
 import { getInvoice } from "@/lib/accounting";
 import { invoicePdfHtml, renderInvoicePdf } from "@/lib/invoice-pdf";
+import { requireAdmin } from "@/lib/route-auth";
 
 export const dynamic = "force-dynamic";
 
-// Admin only (guarded by proxy.ts). GET → the invoice as JSON; ?pdf=1 → the PDF; ?html=1 → the printable HTML (preview).
 export async function GET(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  const denied = await requireAdmin(request);
+  if (denied) return denied;
   try {
     const inv = await getInvoice(Number((await params).id) || 0);
     const q = request.nextUrl.searchParams;
-    if (q.get("html")) return new Response(invoicePdfHtml(inv), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
+    if (q.get("html")) return new Response(invoicePdfHtml(inv), { headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox; base-uri 'none'", "X-Content-Type-Options": "nosniff" } });
     if (q.get("pdf")) {
       const pdf = await renderInvoicePdf(inv);
-      return new Response(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${q.get("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(`${inv.kind}-${inv.number}.pdf`)}`, "Cache-Control": "no-store" } });
+      return new Response(new Uint8Array(pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `${q.get("download") ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(`${inv.kind}-${inv.number}.pdf`).replace(/'/g, "%27")}`, "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
     }
     return NextResponse.json(inv, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {

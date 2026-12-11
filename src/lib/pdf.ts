@@ -80,10 +80,13 @@ export function renderPdf(html: string): Promise<Buffer> {
     const executablePath = chromePath();
     if (!executablePath) throw new Error("Chrome برای ساخت PDF نصب نشده است (CHROME_PATH).");
     // chrome-headless-shell (installed on the server) needs the "shell" mode; a full Chrome (Mac) uses the new headless.
-    const browser = await puppeteer.launch({ executablePath, headless: executablePath.includes("headless-shell") ? "shell" : true, args: ["--no-sandbox", "--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--font-render-hinting=none"] });
+    const browser = await puppeteer.launch({ executablePath, headless: executablePath.includes("headless-shell") ? "shell" : true, args: ["--disable-gpu", "--disable-dev-shm-usage", "--disable-extensions", "--disable-background-networking", "--font-render-hinting=none", ...(process.env.CHROME_NO_SANDBOX === "1" ? ["--no-sandbox"] : [])] });
     const killer = setTimeout(() => { void browser.close().catch(() => {}); }, 45_000);
     try {
       const page = await browser.newPage();
+      await page.setJavaScriptEnabled(false);
+      await page.setRequestInterception(true);
+      page.on("request", req => { const url = req.url(); if (url.startsWith("data:") || url.startsWith("blob:") || url.startsWith("about:")) void req.continue(); else void req.abort(); });
       await page.setContent(html, { waitUntil: "load", timeout: 30_000 });
       await page.evaluate(() => document.fonts.ready);
       return Buffer.from(await page.pdf({ format: "A4", printBackground: true, preferCSSPageSize: true }));

@@ -1,9 +1,7 @@
 import { NextResponse } from "next/server";
 
-// Builds the absolute URL from forwarded headers so redirects stay https behind the Cloudflare tunnel.
-export function redirectTo(request: Request, path: string) {
-  const headers = request.headers;
-  const host = headers.get("x-forwarded-host") ?? headers.get("host");
-  const proto = headers.get("x-forwarded-proto")?.split(",")[0]?.trim() ?? new URL(request.url).protocol.replace(":", "");
-  return NextResponse.redirect(new URL(path, host ? `${proto}://${host}` : request.url), 303);
+/** Relative redirects cannot be poisoned by Host/X-Forwarded-Host and preserve the browser's origin. */
+export function redirectTo(_request: Request, path: string) {
+  if (!path.startsWith("/") || path.startsWith("//") || /[\u0000-\u0020\\]/.test(path)) throw new Error("Invalid internal redirect");
+  return new NextResponse(null, { status: 303, headers: { Location: path, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" } });
 }

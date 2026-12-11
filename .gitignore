@@ -11,3 +11,4 @@ next-env.d.ts
 deploy.env
 deliverables/
 public/deliverables/
+/public/security-pr/

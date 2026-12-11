@@ -4,6 +4,7 @@ import { NextRequest } from "next/server";
 import { db, pool } from "@/db";
 import { activities, companies, followupComments, followupRecurrence, followups, projects, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { GET } from "@/app/api/crm/route";
+import { SESSION_COOKIE, createSession } from "@/lib/auth";
 import * as crm from "@/lib/crm";
 import * as portal from "@/lib/portal";
 import * as accounting from "@/lib/accounting";
@@ -22,6 +23,12 @@ beforeEach(async () => {
   [{ id: projectId }] = await db.insert(projects).values({ name: "پروژه", client: "شرکت پرفورمنس", companyId }).returning({ id: projects.id });
 });
 afterEach(() => vi.restoreAllMocks());
+
+async function adminGet(path: string) {
+  const req = new NextRequest(`http://localhost${path}`);
+  req.cookies.set(SESSION_COOKIE, await createSession());
+  return GET(req);
+}
 
 /**
  * Counts pooled checkouts: every standalone statement (pg-pool's `query` checks a client out) and every transaction is exactly one.
@@ -96,9 +103,9 @@ describe("dashboard payload", () => {
     expect(all.followupComments.map(c => c.body)).toEqual(["جدید"]);
 
     // ...and the lazy endpoints return the full data.
-    const act = await (await GET(new NextRequest(`http://x/api/crm?scope=activities&projectId=${projectId}`))).json();
+    const act = await (await adminGet(`/api/crm?scope=activities&projectId=${projectId}`)).json();
     expect(act.activities.map((a: { title: string }) => a.title).sort()).toEqual(["جلسه ۱", "جلسه ۲"]);
-    const thread = await (await GET(new NextRequest(`http://x/api/crm?scope=comments&followupId=${task.id}`))).json();
+    const thread = await (await adminGet(`/api/crm?scope=comments&followupId=${task.id}`)).json();
     expect(thread.comments.map((c: { body: string }) => c.body)).toEqual(["جدید", "قدیمی"]);
   });
 
@@ -115,9 +122,9 @@ describe("dashboard payload", () => {
     expect(data.timeMeta.tags[0]).toBe("قدیمی"); // used twice → first
 
     const month = portal.jalaliMonthOf(oldDate);
-    const res = await (await GET(new NextRequest(`http://x/api/crm?scope=time&month=${month}`))).json();
+    const res = await (await adminGet(`/api/crm?scope=time&month=${month}`)).json();
     expect(res.timeEntries.map((e: { workDate: string }) => e.workDate)).toEqual([oldDate]);
-    expect((await GET(new NextRequest("http://x/api/crm?scope=time&month=bad"))).status).toBe(400);
+    expect((await adminGet("/api/crm?scope=time&month=bad")).status).toBe(400);
   });
 
   it("month filter in SQL returns exactly what the in-memory month filter would", async () => {

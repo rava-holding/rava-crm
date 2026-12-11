@@ -392,7 +392,7 @@ export const mcpHandler = createMcpHandler(server => {
 
   server.registerTool("create_upload_link", {
     title: "Create upload link",
-    description: `Get a short-lived upload URL (valid ${UPLOAD_LINK_MINUTES} minutes) for saving a file from the local disk to a project, e.g. a signed .docx/.pdf contract. Use this instead of attach_file for any existing binary file: run the returned curl command (curl -F file=@<path>) with a shell tool. The response is JSON with the stored file's id, size and sha256. Same categories and ~5MB limit as attach_file.`,
+    description: `Get a short-lived upload URL (valid ${UPLOAD_LINK_MINUTES} minutes) for saving a file from the local disk to a project, e.g. a signed .docx/.pdf contract. Use this instead of attach_file for any existing binary file: run the returned curl command (curl -F file=@<path>) with a shell tool. The response is JSON with the stored file's id, size and sha256. The link is single-use. Same categories and ~5MB limit as attach_file.`,
     inputSchema: z.object({ projectId: id, category: z.enum(crm.FILE_CATEGORIES).optional() }), annotations: write,
   }, ({ projectId, category = "فایل" }) => run(async () => {
     await crm.getProject(projectId);
@@ -400,7 +400,7 @@ export const mcpHandler = createMcpHandler(server => {
     return {
       projectId, category, url, expiresInMinutes: UPLOAD_LINK_MINUTES,
       curl: `curl -sS -F "file=@/path/to/file.pdf" "${url}"`,
-      note: "Optional form field name=<file name> overrides the stored name (default: the local file name). The link can be reused until it expires.",
+      note: "Optional form field name=<file name> overrides the stored name (default: the local file name). The link is single-use and expires after 15 minutes; request a new link after a successful upload.",
     };
   }));
 
