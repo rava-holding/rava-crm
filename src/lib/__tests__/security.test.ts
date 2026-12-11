@@ -133,7 +133,7 @@ describe("route-level authorization and CSRF", () => {
 
   it("never redirects to an attacker-controlled Host or forwarded host", async () => {
     const req = request("/login", { headers: { host: "evil.example", "x-forwarded-host": "evil.example", "x-forwarded-proto": "https" } });
-    expect(redirectTo(req, "/login").headers.get("location")).toBe("/login");
+    expect(redirectTo(req, "/login").headers.get("location")).toBe("https://crm.example.test/login");
     expect(() => redirectTo(req, "//evil.example")).toThrow();
     expect(() => redirectTo(req, "/\\evil.example")).toThrow();
     const https = await proxy(request("/login", { headers: { "cf-visitor": '{"scheme":"http"}', "x-forwarded-host": "evil.example" } }));
@@ -184,7 +184,7 @@ describe("shared rate limits and login tokens", () => {
     expect(post.headers.get("set-cookie")).toContain("HttpOnly");
     expect(post.headers.get("set-cookie")).toContain("SameSite=lax");
     const replay = await verifyPost(formRequest("/api/client/verify", { token: created.token }));
-    expect(replay.headers.get("location")).toBe("/client/login?error=link");
+    expect(replay.headers.get("location")).toBe("https://crm.example.test/client/login?error=link");
   });
 
   it("revokes client sessions when their final company access is removed", async () => {
