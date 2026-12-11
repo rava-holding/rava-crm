@@ -31,9 +31,10 @@ export function TimelineChart({ bins }: { bins: Bin[] }) {
   const xAt = (i: number) => W - R - step * (i + 0.5);
   const yAt = (m: number) => T + plotH - (m / niceMax) * plotH;
   const every = Math.max(1, Math.ceil(bins.length / 12));
+  const tipPct = hover !== null ? Math.min(88, Math.max(12, (xAt(hover) / W) * 100)) : 50;
 
   return <div className="rc-timeline" onMouseLeave={() => setHover(null)}>
-    <svg viewBox={`0 0 ${W} ${H}`} className="rc-svg" style={{ direction: "ltr" }} role="img">
+    <svg viewBox={`0 0 ${W} ${H}`} className="rc-svg" style={{ direction: "ltr" }} role="img" aria-label="نمودار زمانی ساعت‌های ثبت‌شده">
       {[0, 0.5, 1].map(f => <g key={f}>
         <line x1={L} x2={W - R} y1={yAt(niceMax * f)} y2={yAt(niceMax * f)} className="rc-grid" />
         <text x={W - R + 10} y={yAt(niceMax * f) + 5} className="rc-axis" textAnchor="start">{formatHours(niceMax * f)}</text>
@@ -43,14 +44,14 @@ export function TimelineChart({ bins }: { bins: Bin[] }) {
         const x = xAt(i);
         return <g key={i} onMouseEnter={() => setHover(i)}>
           <rect x={x - step / 2} y={0} width={step} height={H} fill="transparent" />
-          {b.minutes ? <rect x={x - bw / 2} y={yAt(b.minutes)} width={bw} height={Math.max(3, (b.minutes / niceMax) * plotH)} rx={5} fill={SERIES[0]} />
+          {b.minutes ? <rect x={x - bw / 2} y={yAt(b.minutes)} width={bw} height={Math.max(3, (b.minutes / niceMax) * plotH)} rx={5} fill={SERIES[0]} className="rc-bar" />
             : <circle cx={x} cy={yAt(0) - 3} r={2} className="rc-zero" />}
           {b.minutes > 0 && <text x={x} y={yAt(b.minutes) - 8} className="rc-value" textAnchor="middle">{formatHours(b.minutes)}</text>}
           {i % every === 0 && <text x={x} y={H - 10} className="rc-axis" textAnchor="middle">{b.label}</text>}
         </g>;
       })}
     </svg>
-    {hover !== null && <div className="rc-tip" style={{ left: `${(xAt(hover) / W) * 100}%` }}>
+    {hover !== null && <div className="rc-tip" style={{ left: `${tipPct}%` }}>
       <strong>{bins[hover].label}</strong>
       <span>{formatHours(bins[hover].minutes)} ساعت</span>
     </div>}
@@ -68,14 +69,14 @@ export function DonutChart({ items }: { items: Group[] }) {
     return acc;
   }, []);
   return <div className="rc-donut">
-    <svg viewBox="0 0 140 140" className="rc-donut-svg" role="img">
+    <svg viewBox="0 0 140 140" className="rc-donut-svg" role="img" aria-label={`مجموع ${formatHours(total)} ساعت`}>
       <circle cx="70" cy="70" r={r} fill="none" className="rc-track" strokeWidth={sw} />
       {segments.map(seg => <circle key={seg.name} cx="70" cy="70" r={r} fill="none" stroke={seg.color} strokeWidth={sw} strokeDasharray={`${seg.len} ${C - seg.len}`} strokeDashoffset={-seg.offset} transform="rotate(-90 70 70)" />)}
       <text x="70" y="70" textAnchor="middle" className="rc-donut-num">{formatHours(total)}</text>
       <text x="70" y="88" textAnchor="middle" className="rc-axis">ساعت</text>
     </svg>
     <ul className="rc-list">
-      {items.map((it, i) => <li key={it.name}><i style={{ background: SERIES[i % SERIES.length] }} /><span className="rc-name">{it.name}</span><b>{formatHours(it.minutes)} ساعت</b><em>{pct(it.minutes, total)}٪</em></li>)}
+      {items.map((it, i) => <li key={it.name}><i style={{ background: SERIES[i % SERIES.length] }} aria-hidden="true" /><span className="rc-name">{it.name}</span><b>{formatHours(it.minutes)} ساعت</b><em>{pct(it.minutes, total)}٪</em></li>)}
     </ul>
   </div>;
 }

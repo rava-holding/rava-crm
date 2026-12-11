@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Building2, ClipboardList, FolderKanban, Search, StickyNote, UsersRound, X } from "lucide-react";
 import { normalizeSearch } from "@/lib/tags";
 
@@ -25,6 +25,7 @@ export function GlobalSearch({ data, workspace = "BUSINESS", onPick }: { data: S
   const [active, setActive] = useState(0);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const listId = useId();
 
   const results = useMemo<Item[]>(() => {
     const n = norm(q);
@@ -68,19 +69,47 @@ export function GlobalSearch({ data, workspace = "BUSINESS", onPick }: { data: S
     else if (e.key === "Enter" && results[active]) { e.preventDefault(); pick(results[active]); }
   };
 
+  const expanded = open && Boolean(q.trim());
+  const placeholder = workspace === "PERSONAL"
+    ? "جستجو در کارهای شخصی و یادداشت‌ها…"
+    : "جستجو در تسک‌ها، پروژه‌ها، شرکت‌ها و یادداشت‌ها…";
+
   return <div className="global-search" ref={box}>
     <div className="search-box">
-      <Search size={17} />
-      <input ref={input} value={q} placeholder="جستجو در پروژه‌ها، شرکت‌ها، پیگیری‌ها و مخاطبین…" onChange={e => { setQ(e.target.value); setActive(0); setOpen(true); }} onFocus={() => setOpen(true)} onKeyDown={onKeyDown} />
-      {q ? <button type="button" className="icon-button tiny" aria-label="پاک کردن" onClick={() => { setQ(""); input.current?.focus(); }}><X size={14} /></button> : <kbd className="search-kbd">⌘K</kbd>}
+      <Search size={16} aria-hidden="true" />
+      <input
+        ref={input}
+        role="combobox"
+        aria-label="جستجوی سراسری"
+        aria-expanded={expanded}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        value={q}
+        placeholder={placeholder}
+        onChange={e => { setQ(e.target.value); setActive(0); setOpen(true); }}
+        onFocus={() => setOpen(true)}
+        onKeyDown={onKeyDown}
+      />
+      {q
+        ? <button type="button" className="icon-button tiny" aria-label="پاک کردن جستجو" onClick={() => { setQ(""); input.current?.focus(); }}><X size={14} /></button>
+        : <kbd className="search-kbd" aria-hidden="true">⌘K</kbd>}
     </div>
-    {open && q.trim() && <div className="search-pop">
-      {results.length === 0 ? <div className="search-empty">نتیجه‌ای پیدا نشد</div> : results.map((r, i) => <div key={r.key}>
-        {(i === 0 || results[i - 1].group !== r.group) && <div className="search-group">{r.group}</div>}
-        <button type="button" className={`search-item ${i === active ? "search-item-active" : ""}`} onMouseEnter={() => setActive(i)} onClick={() => pick(r)}>
-          <r.icon size={16} /><span className="search-item-title">{r.title}</span>{r.sub && <small>{r.sub}</small>}
-        </button>
-      </div>)}
+    {expanded && <div id={listId} role="listbox" className="search-pop">
+      {results.length === 0
+        ? <div className="search-empty">موردی برای «{q.trim()}» پیدا نشد.</div>
+        : <>
+          {results.map((r, i) => <div key={r.key}>
+            {(i === 0 || results[i - 1].group !== r.group) && <div className="search-group">{r.group}</div>}
+            <button type="button" role="option" aria-selected={i === active} className={`search-item ${i === active ? "search-item-active" : ""}`} onMouseEnter={() => setActive(i)} onClick={() => pick(r)}>
+              <r.icon size={15} aria-hidden="true" /><span className="search-item-title">{r.title}</span>{r.sub && <small>{r.sub}</small>}
+            </button>
+          </div>)}
+          <div className="search-pop-foot" aria-hidden="true">
+            <span><kbd>↑↓</kbd> حرکت</span>
+            <span><kbd>Enter</kbd> باز کردن</span>
+            <span><kbd>Esc</kbd> بستن</span>
+          </div>
+        </>}
     </div>}
   </div>;
 }

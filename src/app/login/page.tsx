@@ -1,9 +1,11 @@
 import type { Metadata } from "next";
-import { Logo } from "@/components/Logo";
 import Link from "next/link";
+import { CheckCircle2, TriangleAlert } from "lucide-react";
+import { AuthShell } from "@/components/AuthShell";
+import { PasswordInput } from "@/components/PasswordInput";
 import { BRAND } from "@/lib/brand";
 
-export const metadata: Metadata = { title: `ورود | ${BRAND.name}` };
+export const metadata: Metadata = { title: `ورود به سامانه | ${BRAND.name}` };
 
 const errors: Record<string, string> = {
   wrong: "رمز عبور درست نیست.",
@@ -12,14 +14,27 @@ const errors: Record<string, string> = {
 
 export default async function LoginPage({ searchParams }: { searchParams: Promise<{ error?: string; reset?: string }> }) {
   const { error, reset } = await searchParams;
-  return <main className="login-shell">
-    <form className="login-card" method="post" action="/api/auth/login">
-      <div className="login-brand"><span className="brand-mark"><Logo /></span><div><strong>{BRAND.name}</strong><span>{BRAND.tagline}</span></div></div>
-      <label className="field"><span>رمز عبور</span><input type="password" name="password" required autoFocus autoComplete="current-password" dir="ltr" /></label>
-      {reset === "ok" && <div className="login-hint">رمز جدید ذخیره شد؛ با آن وارد شوید.</div>}
-      {error && errors[error] && <div className="login-error">{errors[error]}</div>}
-      <button type="submit" className="button-primary">ورود</button>
-      <Link className="login-hint" href="/login/forgot">فراموشی رمز عبور</Link>
-    </form>
-  </main>;
+  return (
+    <AuthShell
+      subtitle={BRAND.tagline}
+      footer={<Link className="auth-link" href="/login/forgot">فراموشی رمز عبور</Link>}
+    >
+      <form className="auth-form" method="post" action="/api/auth/login">
+        <PasswordInput name="password" label="رمز عبور" autoFocus autoComplete="current-password" />
+        {reset === "ok" && (
+          <div className="notice notice-success auth-notice" role="status">
+            <CheckCircle2 size={17} aria-hidden="true" />
+            <span>رمز عبور جدید ذخیره شد؛ اکنون می‌توانید وارد شوید.</span>
+          </div>
+        )}
+        {error && errors[error] && (
+          <div className="login-error" role="alert">
+            <TriangleAlert size={16} aria-hidden="true" />
+            <span>{errors[error]}</span>
+          </div>
+        )}
+        <button type="submit" className="button-primary auth-submit">ورود به سامانه</button>
+      </form>
+    </AuthShell>
+  );
 }

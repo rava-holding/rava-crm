@@ -1,35 +1,58 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Logo } from "@/components/Logo";
+import { ArrowRight, TriangleAlert } from "lucide-react";
+import { AuthShell } from "@/components/AuthShell";
+import { PasswordInput } from "@/components/PasswordInput";
 import { BRAND } from "@/lib/brand";
 import { MIN_PASSWORD, resetTokenValid } from "@/lib/admin-auth";
+import { digits } from "@/lib/dates";
 
-export const metadata: Metadata = { title: `رمز جدید | ${BRAND.name}` };
+export const metadata: Metadata = { title: `انتخاب رمز عبور جدید | ${BRAND.name}` };
 export const dynamic = "force-dynamic";
 
 const errors: Record<string, string> = {
-  mismatch: "رمز و تکرار آن یکسان نیست.",
-  short: `رمز عبور حداقل ${MIN_PASSWORD} نویسه باشد.`,
-  link: "لینک نامعتبر است یا منقضی شده.",
-  server: "ذخیره‌ی رمز ممکن نشد. دوباره امتحان کنید.",
+  mismatch: "رمز عبور و تکرار آن یکسان نیست.",
+  short: `رمز عبور باید حداقل ${digits(MIN_PASSWORD)} نویسه باشد.`,
+  link: "لینک بازیابی نامعتبر است یا منقضی شده است.",
+  server: "ذخیرهٔ رمز عبور ممکن نشد. دوباره امتحان کنید.",
 };
 
 export default async function ResetPage({ searchParams }: { searchParams: Promise<{ token?: string; error?: string }> }) {
   const { token = "", error } = await searchParams;
   const valid = await resetTokenValid(token);
-  return <main className="login-shell">
-    <form className="login-card" method="post" action="/api/auth/reset">
-      <div className="login-brand"><span className="brand-mark"><Logo /></span><div><strong>{BRAND.name}</strong><span>انتخاب رمز جدید</span></div></div>
-      {valid ? <>
-        <input type="hidden" name="token" value={token} />
-        <label className="field"><span>رمز جدید</span><input type="password" name="password" required minLength={MIN_PASSWORD} autoFocus autoComplete="new-password" dir="ltr" /></label>
-        <label className="field"><span>تکرار رمز جدید</span><input type="password" name="confirm" required minLength={MIN_PASSWORD} autoComplete="new-password" dir="ltr" /></label>
-        {error && errors[error] && <div className="login-error">{errors[error]}</div>}
-        <button type="submit" className="button-primary">ذخیره‌ی رمز</button>
-      </> : <>
-        <div className="login-error">{errors.link}</div>
-        <Link className="button-primary" href="/login/forgot" style={{ textAlign: "center", lineHeight: "44px" }}>درخواست لینک جدید</Link>
-      </>}
-    </form>
-  </main>;
+  return (
+    <AuthShell
+      subtitle="انتخاب رمز عبور جدید"
+      footer={
+        <Link className="auth-link" href="/login">
+          <ArrowRight size={15} aria-hidden="true" />
+          بازگشت به صفحهٔ ورود
+        </Link>
+      }
+    >
+      {valid ? (
+        <form className="auth-form" method="post" action="/api/auth/reset">
+          <input type="hidden" name="token" value={token} />
+          <PasswordInput name="password" label="رمز عبور جدید" minLength={MIN_PASSWORD} autoFocus autoComplete="new-password" />
+          <PasswordInput name="confirm" label="تکرار رمز عبور جدید" minLength={MIN_PASSWORD} autoComplete="new-password" />
+          <p className="login-hint">حداقل {digits(MIN_PASSWORD)} نویسه وارد کنید.</p>
+          {error && errors[error] && (
+            <div className="login-error" role="alert">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <span>{errors[error]}</span>
+            </div>
+          )}
+          <button type="submit" className="button-primary auth-submit">ذخیرهٔ رمز عبور</button>
+        </form>
+      ) : (
+        <div className="auth-form">
+          <div className="login-error" role="alert">
+            <TriangleAlert size={16} aria-hidden="true" />
+            <span>{errors.link}</span>
+          </div>
+          <Link className="button-primary auth-submit" href="/login/forgot">درخواست لینک جدید</Link>
+        </div>
+      )}
+    </AuthShell>
+  );
 }

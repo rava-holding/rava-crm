@@ -1,20 +1,46 @@
 import type { Metadata } from "next";
-import { Logo } from "@/components/Logo";
+import { CheckCircle2, TriangleAlert } from "lucide-react";
+import { AuthShell } from "@/components/AuthShell";
 import { BRAND } from "@/lib/brand";
 
-export const metadata: Metadata = { title: `ورود مشتری | ${BRAND.name}` };
+export const metadata: Metadata = { title: `ورود کارفرما | ${BRAND.name}` };
 
 export default async function ClientLoginPage({ searchParams }: { searchParams: Promise<{ sent?: string; error?: string }> }) {
   const { sent, error } = await searchParams;
-  return <main className="login-shell">
-    <form className="login-card" method="post" action="/api/client/login">
-      <div className="login-brand"><span className="brand-mark"><Logo /></span><div><strong>{BRAND.name}</strong><span>گزارش ساعت‌ها و کارهای شما</span></div></div>
-      {sent ? <div className="notice notice-success">اگر این ایمیل ثبت شده باشد، لینک ورود برایتان ارسال شد. ایمیل خود را (و پوشه‌ی اسپم) بررسی کنید. لینک ۱۵ دقیقه معتبر است.</div> : <>
-        <label className="field"><span>ایمیل شما</span><input type="email" name="email" required autoFocus autoComplete="email" dir="ltr" placeholder="name@company.com" /></label>
-        {error === "link" && <div className="login-error">این لینک معتبر نیست یا استفاده شده است. دوباره ایمیل خود را وارد کنید.</div>}
-        <button type="submit" className="button-primary">ارسال لینک ورود</button>
-        <p className="login-hint">رمز عبور لازم نیست؛ یک لینک ورود برای ایمیلتان می‌فرستیم.</p>
-      </>}
-    </form>
-  </main>;
+  return (
+    <AuthShell subtitle="گزارش ساعت‌ها و کارهای شما">
+      {sent ? (
+        <div className="auth-form">
+          <div className="notice notice-success auth-notice" role="status">
+            <CheckCircle2 size={17} aria-hidden="true" />
+            <span>اگر این ایمیل ثبت شده باشد، لینک ورود برایتان ارسال شد. ایمیل خود (و پوشهٔ هرزنامه) را بررسی کنید. لینک ۱۵ دقیقه معتبر است.</span>
+          </div>
+        </div>
+      ) : (
+        <form className="auth-form" method="post" action="/api/client/login">
+          <label className="field auth-field">
+            <span>ایمیل شما</span>
+            <input
+              type="email"
+              name="email"
+              required
+              autoFocus
+              autoComplete="email"
+              dir="ltr"
+              placeholder="name@company.com"
+              className="auth-input"
+            />
+          </label>
+          {error === "link" && (
+            <div className="login-error" role="alert">
+              <TriangleAlert size={16} aria-hidden="true" />
+              <span>این لینک معتبر نیست یا استفاده شده است. دوباره ایمیل خود را وارد کنید.</span>
+            </div>
+          )}
+          <button type="submit" className="button-primary auth-submit">ارسال لینک ورود</button>
+          <p className="login-hint auth-copy">رمز عبور لازم نیست؛ یک لینک یک‌بارمصرف به ایمیل شما ارسال می‌شود.</p>
+        </form>
+      )}
+    </AuthShell>
+  );
 }

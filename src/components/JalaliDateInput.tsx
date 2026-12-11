@@ -5,7 +5,7 @@ import persian from "react-date-object/calendars/persian";
 import persian_fa from "react-date-object/locales/persian_fa";
 import gregorian from "react-date-object/calendars/gregorian";
 import gregorian_en from "react-date-object/locales/gregorian_en";
-import { X } from "lucide-react";
+import { CalendarDays, X } from "lucide-react";
 import { addDaysISO } from "@/lib/dates";
 
 const shortcuts = [{ label: "امروز", days: 0 }, { label: "فردا", days: 1 }, { label: "۲ روز بعد", days: 2 }, { label: "هفته بعد", days: 7 }];
@@ -22,8 +22,11 @@ export function JalaliDateInput({ value, onChange, withShortcuts = false }: { va
         calendarPosition="bottom-right" placeholder="انتخاب تاریخ"
         inputClass="date-input-field" containerClassName="date-input-container" className="crm-calendar"
         editable={false}
+        mapDays={({ date }) => (date.weekDay.index === 6 ? { className: "rmdp-friday" } : {})}
       />
-      {value && <button type="button" className="date-clear" data-tip="پاک کردن تاریخ" onClick={() => onChange("")}><X size={14} /></button>}
+      {value
+        ? <button type="button" className="date-clear" aria-label="پاک کردن تاریخ" data-tip="پاک کردن تاریخ" onClick={() => onChange("")}><X size={14} /></button>
+        : <CalendarDays size={15} className="date-trailing-icon" aria-hidden="true" />}
     </div>
     {withShortcuts && <div className="date-shortcuts">{shortcuts.map(s => {
       const iso = addDaysISO(s.days);
