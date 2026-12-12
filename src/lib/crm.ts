@@ -1,6 +1,6 @@
 import { db } from "@/db";
-import { activities, auditLog, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, noteCategories, payments, personalCategories, projects, receivedItems, timeEntries, workspaceNotes } from "@/db/schema";
-import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, or, sql, type SQL } from "drizzle-orm";
+import { activities, auditLog, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, noteCategories, payments, personalCategories, projects, receivedItems, timeEntries, workspaceNotes, ownerActivityLog } from "@/db/schema";
+import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { normalizeSearch } from "@/lib/tags";
 import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates";
 
@@ -766,4 +766,73 @@ export async function remove(kind: Kind, id: number) {
   if ((SOFT_KINDS as readonly string[]).includes(kind)) { await deleteNow(kind as typeof SOFT_KINDS[number], id, "owner-web"); return; }
   const table = tables[kind];
   await db.delete(table).where(eq(table.id, id));
+}
+
+
+/** Owner-only history of persisted operations, not a claim that the owner performed each action.
+ *  Date filters use Tehran calendar days; the stored timestamp is UTC (see db/index.ts).
+ *  Live context is intentionally not an immutable copy of private note bodies.
+ */
+export async function listDailyActivity(input: {
+  date?: string;
+  workspaceType?: FollowupWorkspaceScope;
+  limit?: number;
+  beforeId?: number;
+} = {}) {
+  const day = input.date === undefined ? todayISO() : date(input.date);
+  if (!day) throw new CrmError("تاریخ الزامی است.");
+  const workspaceType = input.workspaceType ?? WORKSPACE_ALL;
+  if (workspaceType !== WORKSPACE_ALL && workspaceType !== WORKSPACE_BUSINESS && workspaceType !== WORKSPACE_PERSONAL)
+    throw new CrmError("نوع فضای کاری نامعتبر است.");
+  const limit = input.limit ?? 50;
+  if (!Number.isInteger(limit) || limit < 1 || limit > 100) throw new CrmError("تعداد رویداد باید بین ۱ و ۱۰۰ باشد.");
+  if (input.beforeId !== undefined && (!Number.isSafeInteger(input.beforeId) || input.beforeId <= 0))
+    throw new CrmError("شناسه صفحه نامعتبر است.");
+
+  const log = ownerActivityLog;
+  const conditions: SQL[] = [
+    sql`${log.at} >= ((${day}::date::timestamp AT TIME ZONE 'Asia/Tehran') AT TIME ZONE 'UTC')`,
+    sql`${log.at} < (((${day}::date + 1)::timestamp AT TIME ZONE 'Asia/Tehran') AT TIME ZONE 'UTC')`,
+  ];
+  if (workspaceType !== WORKSPACE_ALL) conditions.push(eq(log.workspaceType, workspaceType));
+  if (input.beforeId !== undefined) conditions.push(lt(log.id, input.beforeId));
+  // A formerly business task/note may subsequently become personal; hide old business
+  // events from the BUSINESS view too. Personal events never acquire business links.
+  if (workspaceType === WORKSPACE_BUSINESS) conditions.push(sql`
+    coalesce(${followups.workspaceType}, 'BUSINESS') <> 'PERSONAL'
+    AND coalesce(${workspaceNotes.workspaceType}, 'BUSINESS') <> 'PERSONAL'
+  `);
+  const rows = await db.select({
+    ...getTableColumns(log),
+    currentContext: sql<string | null>`case
+      when ${activities.deletedAt} is null and ${activities.id} is not null then left(${activities.content}, 2000)
+      when ${workspaceNotes.deletedAt} is null and ${workspaceNotes.workspaceType} = ${log.workspaceType} then left(${workspaceNotes.body}, 2000)
+      when ${timeEntries.deletedAt} is null and ${timeEntries.id} is not null then left(${timeEntries.description}, 2000)
+      when ${followups.deletedAt} is null and ${followups.workspaceType} = ${log.workspaceType} then left(${followupComments.body}, 2000)
+      else null end`,
+  }).from(log)
+    .leftJoin(activities, and(eq(log.entity, "activities"), eq(log.entityId, activities.id)))
+    .leftJoin(workspaceNotes, and(eq(log.entity, "workspace_notes"), eq(log.entityId, workspaceNotes.id)))
+    .leftJoin(timeEntries, and(eq(log.entity, "time_entries"), eq(log.entityId, timeEntries.id)))
+    .leftJoin(followupComments, and(eq(log.entity, "followup_comments"), eq(log.entityId, followupComments.id)))
+    .leftJoin(followups, or(
+      and(eq(log.entity, "followups"), eq(log.entityId, followups.id)),
+      and(eq(log.entity, "followup_comments"), sql`${followups.id} = (${log.details}->>'followupId')::integer`),
+    ))
+    .where(and(...conditions)).orderBy(desc(log.id)).limit(limit + 1);
+  const events = rows.slice(0, limit);
+  return {
+    date: day,
+    workspaceType,
+    events,
+    nextBeforeId: rows.length > limit ? events[events.length - 1].id : null,
+    coverage: "Committed mutations after activity-log migration only; no reconstructed history. Current context may have changed since the event. Actual work dates and record timestamps differ; generated tasks and client actions are not owner accomplishments.",
+  };
+}
+
+/** For real-world activity without another CRM record, use a private workspace note.
+ *  Do not call when the same fact is already represented by a task/meeting/time record.
+ */
+export async function logDailyActivity(input: Input) {
+  return createWorkspaceNote({ ...input, category: "فعالیت روزانه", authorSource: "mcp" });
 }
