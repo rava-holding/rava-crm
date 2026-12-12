@@ -86,6 +86,7 @@ Data model: companies (clients) → projects (one per engagement; a company can 
 - Project statuses: ${crm.PROJECT_STATUSES.join(" / ")}. Activity kinds: ${crm.ACTIVITY_KINDS.join(" / ")}. Priorities: ${crm.PRIORITIES.join(" / ")}.
 - Start with crm_overview for "what's on my plate" questions, or search_crm for unified Persian-normalized search (handles ی/ي, ک/ك, and Persian/Latin digits) across companies, projects, contacts, follow-ups, activities, workspace notes and files. Before creating a project or contact, check list_companies and list_projects so you reuse the existing company (pass companyId) instead of creating a duplicate. get_company shows everything for one client (including clientUsers with isPrimary and lastLoginAt). Use list_activities to browse meetings/conversations/notes across projects.
 - After a meeting or conversation the user describes, log it with log_activity and create followups for next steps.
+- For evening reviews or "what did I do today?", FIRST call list_daily_activity (date defaults to today in Tehran, workspaceType ALL includes both). Follow nextBeforeId until exhausted. Distinguish committed changes, actual work dates, generated recurrence tasks, client actions, and planned followups; do not infer completed work or hours. History starts when the migration is applied; for older days consult existing records and disclose incomplete coverage. Use log_daily_activity for confirmed standalone real-world actions not otherwise recorded, explicitly selecting PERSONAL or BUSINESS; do not duplicate existing records. This history is strictly owner-only and must never appear in client-facing output.
 - Files (contracts, attachments): list_files to find, read_file to read PDF/Word/text/images, attach_file to save text you write (e.g. meeting minutes) to a project. To upload an existing file from the user's disk (a .docx/.pdf contract, an image), never paste its base64: call create_upload_link and run the curl command it returns; the response includes the stored file's sha256 so you can compare it with "shasum -a 256" of the local file.
 - Time tracking: log_time records hours (by person, with a description written for the client). HARD PRIVACY RULE: Rava execution team member identities (person, byPerson, internal team-task assignee) are strictly internal company data and NEVER appear in client reports, PDFs, emails, previews, or the client portal — never write execution team member names in client-facing time entry descriptions, notes selected for reports, or shared task titles. The client portal shows date, project, hours, tags and descriptions, plus tasks shared with the client. get_time_summary and list_time_entries remain internal-only and return person/byPerson for management. Reports for any period (week, month, quarter/season, all = comprehensive, custom range): preview_report first, then send_report only after the user confirms (it emails the client); use onlyToOwner=true for a review copy. Notes/meetings are internal and are included only when their ids are passed as activityIds after the user picked them.
 - Tags: every time entry can carry up to 5 short tags (برچسب), e.g. "جریان" for hours done on behalf of a sister company. Pass tags to log_time / update_time_entry (update replaces the whole list; [] clears it); list_time_entries, get_time_summary, preview_report and send_report accept tag to filter, and always return per-tag hours (byTag, which counts an entry under each of its tags; entries without a tag are listed as «بدون برچسب»). list_time_tags shows the tags already in use (each with group and value): reuse them instead of inventing variants.
@@ -121,6 +122,29 @@ export const mcpHandler = createMcpHandler(server => {
     description: "Dashboard summary: project counts by status, and open follow-ups (overdue, today, upcoming). Returns personal.followups when workspaceType omitted.",
     inputSchema: z.object({ workspaceType: workspaceScopeArg }), annotations: readOnly,
   }, ({ workspaceType }) => run(() => crm.overview(workspaceType)));
+
+  server.registerTool("list_daily_activity", {
+    title: "Owner-only daily activity history",
+    description: "Review actual committed CRM operations for a Tehran calendar day, across work and personal workspaces. Includes changes, task completions, meetings, notes, hours and financial records; use nextBeforeId to fetch remaining pages. Not a list of planned tasks.",
+    inputSchema: z.object({
+      date: dateArg.optional(),
+      workspaceType: workspaceScopeArg,
+      limit: z.number().int().min(1).max(100).optional(),
+      beforeId: id.optional(),
+    }), annotations: readOnly,
+  }, args => run(() => crm.listDailyActivity(args)));
+
+  server.registerTool("log_daily_activity", {
+    title: "Record a standalone real-world activity",
+    description: "Record a confirmed activity not already captured by an existing CRM task, meeting, time entry or note. Creates a private workspace note and its automatic history event. Never use to invent activity or duplicate existing records.",
+    inputSchema: z.object({
+      title: z.string().trim().min(1).max(200),
+      body: z.string().max(8000).optional(),
+      workspaceType: z.enum(crm.WORKSPACE_TYPES),
+      projectId: id.optional(),
+      companyId: id.optional(),
+    }), annotations: write,
+  }, args => run(() => crm.logDailyActivity(args)));
 
   server.registerTool("list_projects", {
     title: "List projects",
@@ -700,7 +724,7 @@ export const mcpHandler = createMcpHandler(server => {
         role: "user" as const,
         content: {
           type: "text" as const,
-          text: `ابزار crm_overview را با workspaceType="${workspaceType}" صدا بزن${workspaceType !== WORKSPACE_BUSINESS ? ' و کارهای «روز من» را هم با list_followups(workspaceType="PERSONAL", scope="my_day") بررسی کن' : ""}. سپس خلاصهٔ منظم امروز را به فارسی و با تاریخ شمسی به تفکیک عقب‌افتاده، امروز، پیش‌رو و اولویت‌های پیشنهادی ارائه بده.`,
+          text: `ابتدا list_daily_activity را با workspaceType="${workspaceType}" برای امروز صدا بزن و همه صفحات را بخوان؛ فعالیت ثبت‌شده را از برنامه و اقدامات کارفرما جدا کن. سپس ابزار crm_overview را با workspaceType="${workspaceType}" صدا بزن${workspaceType !== WORKSPACE_BUSINESS ? ' و کارهای «روز من» را هم با list_followups(workspaceType="PERSONAL", scope="my_day") بررسی کن' : ""}. سپس خلاصهٔ منظم امروز را به فارسی و با تاریخ شمسی به تفکیک عقب‌افتاده، امروز، پیش‌رو و اولویت‌های پیشنهادی ارائه بده.`,
         },
       }],
     }),
