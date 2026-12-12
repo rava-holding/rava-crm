@@ -31,6 +31,8 @@ function CodeBlock({ text, mask, onCopied }: { text: string; mask?: string; onCo
 }
 
 const examples = [
+  "امروز چه خبر بود؟ اول list_daily_activity رو با فضای ALL بخون و همه صفحات رو بررسی کن؛ برنامه‌ها رو از فعالیت‌های واقعی جدا کن.",
+  "این فعالیت شخصی انجام‌شده رو با log_daily_activity ثبت کن؛ اگر قبلاً در تسک یا یادداشت ثبت شده، تکرارش نکن.",
   "همهٔ تسک‌های باز کار و شخصی رو با workspaceType برابر ALL لیست کن.",
   "کارهای شخصی امروز و «روز من» رو با workspaceType=PERSONAL و scope=my_day لیست کن.",
   "اگه دسته «ورزش» نیست برای کارهای شخصی بسازش؛ بعد تسک «دویدن صبح» رو با همون دسته ثبت کن.",

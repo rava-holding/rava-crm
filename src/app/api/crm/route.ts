@@ -24,6 +24,17 @@ export async function GET(request: NextRequest) {
     const params = request.nextUrl.searchParams;
     // Lazy, small reads for data the dashboard payload no longer carries.
     const scope = params.get("scope");
+    if (scope === "dailyActivity") {
+      const ws = params.get("workspace") ?? "ALL";
+      if (ws !== "BUSINESS" && ws !== "PERSONAL" && ws !== "ALL") throw new crm.CrmError("نوع فضای کاری نامعتبر است.");
+      const result = await crm.listDailyActivity({
+        date: params.get("date") ?? undefined,
+        workspaceType: ws,
+        limit: params.has("limit") ? Number(params.get("limit")) : undefined,
+        beforeId: params.has("beforeId") ? Number(params.get("beforeId")) : undefined,
+      });
+      return NextResponse.json(result, { headers: { "Cache-Control": "no-store" } });
+    }
     if (scope === "activities") return NextResponse.json({ activities: await crm.listProjectActivities(Number(params.get("projectId")) || 0) });
     if (scope === "comments") return NextResponse.json({ comments: await crm.listFollowupComments(Number(params.get("followupId")) || 0) });
     if (scope === "time") {
