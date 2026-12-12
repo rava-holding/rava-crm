@@ -414,3 +414,25 @@ export const securityRateLimits = pgTable("security_rate_limits", {
   hits: integer("hits").notNull().default(1),
   resetAt: timestamp("reset_at").notNull(),
 }, t => [index("security_rate_limits_expiry").on(t.resetAt)]);
+
+
+// Internal owner-only operational history. IDs deliberately have no foreign keys:
+// history survives source deletion, and is never part of a client report.
+export const ownerActivityLog = pgTable("owner_activity_log", {
+  id: serial("id").primaryKey(),
+  at: timestamp("at").notNull().default(sql`clock_timestamp() AT TIME ZONE 'UTC'`),
+  entity: text("entity").notNull(),
+  entityId: integer("entity_id").notNull(),
+  action: text("action").notNull(),
+  workspaceType: text("workspace_type").notNull(),
+  projectId: integer("project_id"),
+  companyId: integer("company_id"),
+  details: jsonb("details").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+  changedFields: text("changed_fields").array().notNull().default(sql`'{}'::text[]`),
+}, t => [
+  check("owner_activity_log_workspace_type_check", sql`${t.workspaceType} in ('BUSINESS', 'PERSONAL')`),
+  index("owner_activity_log_at_idx").on(t.at.desc(), t.id.desc()),
+  index("owner_activity_log_workspace_at_idx").on(t.workspaceType, t.at.desc(), t.id.desc()),
+  index("owner_activity_log_project_idx").on(t.projectId),
+  index("owner_activity_log_company_idx").on(t.companyId),
+]);
