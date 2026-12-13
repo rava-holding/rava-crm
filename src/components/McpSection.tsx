@@ -1,5 +1,6 @@
 "use client";
 
+import {useConfirm} from "./ConfirmDialog";
 import { Loader } from "@/components/Loader";
 import { useEffect, useMemo, useState } from "react";
 import { Bot, Check, CircleCheck, Copy, Eye, EyeOff, MessageSquareText, PlugZap, Search, ShieldAlert, Terminal, TriangleAlert, X } from "lucide-react";
@@ -31,6 +32,10 @@ function CodeBlock({ text, mask, onCopied }: { text: string; mask?: string; onCo
 }
 
 const examples = [
+  "برای روز من در هر دو فضای کار و شخصی از list_my_day با فضای ALL استفاده کن.",
+  "اعلان‌های خوانده‌نشده‌ام را از list_notifications بگیر و تسک‌های واگذارشده به من را نشان بده.",
+  "با list_team همکاران پروژه را پیدا کن و قبل از واگذاری تسک، نام همکار و پروژه را با من چک کن.",
+  "فهرست افرادی را که یادداشت من را می‌بینند نشان بده. بعد از تأیید من با set_note_shares به‌روزش کن.",
   "امروز چه خبر بود؟ اول list_daily_activity رو با فضای ALL بخون و همه صفحات رو بررسی کن؛ برنامه‌ها رو از فعالیت‌های واقعی جدا کن.",
   "این فعالیت شخصی انجام‌شده رو با log_daily_activity ثبت کن؛ اگر قبلاً در تسک یا یادداشت ثبت شده، تکرارش نکن.",
   "همهٔ تسک‌های باز کار و شخصی رو با workspaceType برابر ALL لیست کن.",
@@ -66,6 +71,8 @@ const examples = [
 
 export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
   const [token, setToken] = useState<string | null>(null);
+  const [member,setMember]=useState(false);
+  const {ask,dialog}=useConfirm();
   const [origin, setOrigin] = useState("");
   const [reveal, setReveal] = useState(false);
   const [exampleQuery, setExampleQuery] = useState("");
@@ -75,7 +82,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
   useEffect(() => {
     let alive = true;
     fetch("/api/settings/mcp", { cache: "no-store" }).then(r => r.json()).then(j => {
-      if (alive) { setToken(j.token || ""); setOrigin(window.location.origin); }
+      if (alive) { setMember(j.owner===false); setToken(j.token || ""); setOrigin(window.location.origin); }
     }).catch(() => alive && setToken(""));
     return () => { alive = false; };
   }, []);
@@ -86,6 +93,18 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
   }, [exampleQuery]);
 
   if (token === null) return <div className="loading-state"><Loader />در حال آماده‌سازی…</div>;
+  const keyActions=member&&<div className="panel team-stack">
+    <strong>اتصال شخصی آوا</strong>
+    <p>دسترسی آوا تابع نقش شماست. کلید تازه فقط در همین صفحه و تا زمان خروج از آن قابل کپی است.</p>
+    <div className="team-buttons">{["rotate","revoke"].map(action=><button className="button-soft" key={action} onClick={async()=>{
+      if(!await ask({title:"کلید فعلی باطل شود؟",description:"اتصال‌های قبلی این حساب قطع می‌شوند.",confirmLabel:"ادامه"}))return;
+      try{
+        const res=await fetch("/api/settings/mcp",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({action})});
+        if(!res.ok)throw new Error();
+        setToken((await res.json()).token); setReveal(false);onCopied(action==="rotate"?"کلید جدید ساخته شد":"کلید باطل شد");
+      }catch{onCopied("تغییر کلید ممکن نشد");}
+    }}>{action==="rotate"?"ساخت کلید جدید":"لغو دسترسی آوا"}</button>)}</div>{dialog}</div>;
+  if(!token&&member)return keyActions;
   if (!token) return <div className="error-banner" role="alert"><span className="error-banner-text"><TriangleAlert size={16} aria-hidden="true" />MCP_TOKEN روی سرور تنظیم نشده است.</span></div>;
 
   const maskToken = (t: string) => (t.length > 10 ? `${t.slice(0, 4)}${"•".repeat(16)}${t.slice(-4)}` : "•".repeat(16));
@@ -171,6 +190,8 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
   }
 
   return <>
+    {keyActions}
+    <div className="team-summary">با آوا می‌توانید اعلان‌های خود را ببینید، کار را به همکار بسپارید و دسترسی خواندن یک یادداشت را مدیریت کنید. دعوت و تغییر نقش به مجوز مدیریت کاربران نیاز دارد.</div>
     <div className="page-heading">
       <div>
         <div className="eyebrow"><span className="eyebrow-line" aria-hidden="true" />اتصال هوش مصنوعی</div>

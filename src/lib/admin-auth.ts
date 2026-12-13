@@ -15,11 +15,11 @@ const MAX_LINKS_PER_HOUR = 3;
 export const MIN_PASSWORD = 12;
 const validToken = (token: string) => /^[A-Za-z0-9_-]{43}$/.test(token);
 
-async function hashPassword(password: string) {
+export async function hashPassword(password: string) {
   const salt = randomBytes(16);
   return `scrypt$${salt.toString("hex")}$${(await scrypt(password, salt, 64)).toString("hex")}`;
 }
-async function verifyHash(password: string, stored: string) {
+export async function verifyHash(password: string, stored: string) {
   if (password.length > 256) return false;
   const parts = stored.split("$");
   if (parts.length !== 3 || parts[0] !== "scrypt" || !/^[a-f0-9]{32}$/.test(parts[1]) || !/^[a-f0-9]{128}$/.test(parts[2])) return false;
@@ -73,6 +73,6 @@ export async function resetAdminPassword(token: string, password: string) {
     if (!row) throw new CrmError("لینک نامعتبر است یا منقضی شده. دوباره درخواست بازیابی بدهید.");
     await tx.insert(adminSettings).values({ id: 1, passwordHash }).onConflictDoUpdate({ target: adminSettings.id, set: { passwordHash, updatedAt: new Date() } });
     await tx.update(adminResetTokens).set({ usedAt: new Date() }).where(and(isNull(adminResetTokens.usedAt), ne(adminResetTokens.id, row.id)));
-    await tx.delete(authSessions).where(eq(authSessions.kind, "admin"));
+    await tx.delete(authSessions).where(and(eq(authSessions.kind, "admin"),eq(authSessions.subject,"1")));
   });
 }

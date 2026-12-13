@@ -1,6 +1,6 @@
 import { and, eq, isNull, lte, gte, sql, type SQL } from "drizzle-orm";
 import type { PgTable } from "drizzle-orm/pg-core";
-import { db } from "@/db";
+import { actor as staffActor, db } from "@/db";
 import { activities, auditLog, companies, contacts, files, followups, invoices, payments, projects, receivedItems, reportApprovals, reportEmails, timeEntries, workspaceNotes } from "@/db/schema";
 import { CrmError } from "@/lib/crm";
 import { dateToISO, jalaliMonth, monthLabel, toJalaliISO } from "@/lib/dates";
@@ -54,6 +54,9 @@ export async function planDelete(kind: SoftKind, id: number, actor: Actor): Prom
         if (approved) throw new CrmError(`این ثبت ساعت مربوط به ${monthLabel(month)} است که کارفرما آن را تایید کرده؛ حذفش ممکن نیست.`);
         const [sent] = await db.select({ id: reportEmails.id }).from(reportEmails).where(and(eq(reportEmails.companyId, companyId), lte(reportEmails.weekStart, e.workDate), gte(reportEmails.weekEnd, e.workDate))).limit(1);
         if (sent) throw new CrmError("گزارشِ بازهٔ شامل این تاریخ برای کارفرما ایمیل شده؛ حذف این ثبت ساعت ممکن نیست.");
+      }
+      if (staffActor() && (await db.execute(sql`select crm_scope.time_locked(${id},${jalaliMonth(e.workDate)}) as locked`)).rows[0].locked) {
+        throw new CrmError("حذف رکورد کارکرد مربوط به گزارش ارسال‌شده یا تاییدشده امکان‌پذیر نیست.");
       }
       return { kind, id, snapshot: e, summary: { id, type: LABEL[kind], title: e.description || "(بدون شرح)", person: e.person, hours: e.minutes / 60, tags: e.tags, workDate: e.workDate, workDateJalali: jalali(e.workDate), ...info } };
     }

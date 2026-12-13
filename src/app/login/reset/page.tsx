@@ -4,6 +4,7 @@ import { ArrowRight, TriangleAlert } from "lucide-react";
 import { AuthShell } from "@/components/AuthShell";
 import { PasswordInput } from "@/components/PasswordInput";
 import { BRAND } from "@/lib/brand";
+import { staffLinkValid } from "@/lib/team-auth";
 import { MIN_PASSWORD, resetTokenValid } from "@/lib/admin-auth";
 import { digits } from "@/lib/dates";
 
@@ -19,7 +20,7 @@ const errors: Record<string, string> = {
 
 export default async function ResetPage({ searchParams }: { searchParams: Promise<{ token?: string; error?: string }> }) {
   const { token = "", error } = await searchParams;
-  const valid = await resetTokenValid(token);
+  const valid = token.startsWith("staff-") ? await staffLinkValid(token) : await resetTokenValid(token);
   return (
     <AuthShell
       subtitle="انتخاب رمز عبور جدید"

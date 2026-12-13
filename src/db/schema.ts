@@ -4,6 +4,13 @@ import { type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, numeri
 // Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
 const rial = (name: string) => bigint(name, { mode: "number" });
 
+export const staff = pgTable("staff", {
+  id: serial("id").primaryKey(), name: text("name").notNull(), email: text("email").unique(),
+  status: text("status").notNull(), passwordHash: text("password_hash"), apiHash: text("api_hash").unique(),
+  resetHash: text("reset_hash").unique(), resetUntil: timestamp("reset_until"),
+  createdAt: timestamp("created_at").notNull().defaultNow(),
+});
+
 export const companies = pgTable("companies", {
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
@@ -26,7 +33,7 @@ export const companies = pgTable("companies", {
   deletedAt: timestamp("deleted_at"),
 }, t => [uniqueIndex("companies_name_active").on(t.name).where(sql`deleted_at is null`)]);
 
-export const projects = pgTable("projects", {
+export const projectsFields = () => ({
   id: serial("id").primaryKey(),
   companyId: integer("company_id").references(() => companies.id, { onDelete: "set null" }),
   name: text("name").notNull(),
@@ -41,7 +48,8 @@ export const projects = pgTable("projects", {
   contractTitle: text("contract_title").notNull().default(""),
   deletedAt: timestamp("deleted_at"),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, t => [index("projects_company_idx").on(t.companyId).where(sql`deleted_at is null`)]);
+});
+export const projects = pgTable("projects", projectsFields(), t => [index("projects_company_idx").on(t.companyId).where(sql`deleted_at is null`)]);
 
 export const contacts = pgTable("contacts", {
   id: serial("id").primaryKey(),
@@ -57,6 +65,7 @@ export const contacts = pgTable("contacts", {
 }, t => [index("contacts_project_idx").on(t.projectId), index("contacts_company_idx").on(t.companyId)]);
 
 export const activities = pgTable("activities", {
+  ownerReview: boolean("owner_review").notNull().default(false),
   id: serial("id").primaryKey(),
   projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
   kind: text("kind").notNull().default("یادداشت"),
@@ -66,7 +75,10 @@ export const activities = pgTable("activities", {
   createdAt: timestamp("created_at").notNull().defaultNow(),
 }, t => [index("activities_project_created_idx").on(t.projectId, t.createdAt.desc(), t.id.desc()).where(sql`deleted_at is null`)]);
 
-export const followups = pgTable("followups", {
+export const followupsFields = () => ({
+  createdBy: integer("created_by").references(() => staff.id),
+  assigneeId: integer("assignee_id").references(() => staff.id),
+  assignedBy: integer("assigned_by").references(() => staff.id),
   id: serial("id").primaryKey(),
   // A task may stand alone (no project/company), belong to a company, or to a project (which implies the company).
   projectId: integer("project_id").references(() => projects.id, { onDelete: "cascade" }),
@@ -99,10 +111,14 @@ export const followups = pgTable("followups", {
   deletedAt: timestamp("deleted_at"),
   completedAt: timestamp("completed_at"), // when it was ticked done (null for tasks finished before this was tracked)
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, t => [
+});
+export const followups = pgTable("followups", followupsFields(), t => [
   check("followups_workspace_type_check", sql`${t.workspaceType} in ('BUSINESS', 'PERSONAL')`),
   check("followups_personal_invariants", sql`${t.workspaceType} <> 'PERSONAL' or (${t.projectId} is null and ${t.companyId} is null and ${t.sharedWithClient} = false)`),
   check("followups_personal_finance_only", sql`${t.workspaceType} = 'PERSONAL' or (${t.personalAmountRial} is null and ${t.personalFinanceNote} = '')`),
+  index("followups_assignee").on(t.assigneeId).where(sql`deleted_at is null`),
+  index("followups_creator_idx").on(t.createdBy),
+  index("followups_assigner_idx").on(t.assignedBy),
   index("followups_project_idx").on(t.projectId).where(sql`deleted_at is null`),
   index("followups_company_idx").on(t.companyId).where(sql`deleted_at is null`),
   index("followups_parent_idx").on(t.parentId),
@@ -125,19 +141,22 @@ export const followupRecurrence = pgTable("followup_recurrence", {
 
 /** Owner-defined labels for PERSONAL tasks (presets seeded in migration). */
 export const personalCategories = pgTable("personal_categories", {
+  ownerId: integer("owner_id").notNull().default(1).references(() => staff.id),
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, t => [uniqueIndex("personal_categories_name").on(t.name)]);
+}, t => [uniqueIndex("personal_categories_name").on(t.ownerId, t.name)]);
 
 /** Owner workspace notes (internal; never client-facing). Categories seeded in migration. */
 export const noteCategories = pgTable("note_categories", {
+  ownerId: integer("owner_id").notNull().default(1).references(() => staff.id),
   id: serial("id").primaryKey(),
   name: text("name").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, t => [uniqueIndex("note_categories_name").on(t.name)]);
+}, t => [uniqueIndex("note_categories_name").on(t.ownerId, t.name)]);
 
 export const workspaceNotes = pgTable("workspace_notes", {
+  ownerId: integer("owner_id").notNull().default(1).references(() => staff.id),
   id: serial("id").primaryKey(),
   title: text("title").notNull(),
   body: text("body").notNull().default(""),
@@ -151,14 +170,15 @@ export const workspaceNotes = pgTable("workspace_notes", {
   deletedAt: timestamp("deleted_at"),
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-});
+},t=>[index("notes_owner_idx").on(t.ownerId,t.updatedAt.desc())]);
 
 export const followupComments = pgTable("followup_comments", {
+  authorId: integer("author_id").references(() => staff.id),
   id: serial("id").primaryKey(),
   followupId: integer("followup_id").notNull().references(() => followups.id, { onDelete: "cascade" }),
   body: text("body").notNull(),
   createdAt: timestamp("created_at").notNull().defaultNow(),
-}, t => [index("followup_comments_followup_idx").on(t.followupId, t.createdAt.desc(), t.id.desc())]);
+}, t => [index("comment_author_idx").on(t.authorId),index("followup_comments_followup_idx").on(t.followupId, t.createdAt.desc(), t.id.desc())]);
 
 export const files = pgTable("files", {
   id: serial("id").primaryKey(),
@@ -172,6 +192,9 @@ export const files = pgTable("files", {
 }, t => [index("files_project_idx").on(t.projectId).where(sql`deleted_at is null`)]);
 
 export const timeEntries = pgTable("time_entries", {
+  userId: integer("user_id").references(() => staff.id),
+  createdBy: integer("created_by").references(() => staff.id),
+  internalNote: text("internal_note").notNull().default(""),
   id: serial("id").primaryKey(),
   projectId: integer("project_id").notNull().references(() => projects.id, { onDelete: "cascade" }),
   person: text("person").notNull(),
@@ -184,6 +207,8 @@ export const timeEntries = pgTable("time_entries", {
   updatedAt: timestamp("updated_at").notNull().defaultNow(),
   deletedAt: timestamp("deleted_at"),
 }, t => [
+  index("time_entries_user_idx").on(t.userId),
+  index("time_entries_creator_idx").on(t.createdBy),
   index("time_entries_project_date_idx").on(t.projectId, t.workDate).where(sql`deleted_at is null`),
   index("time_entries_work_date_idx").on(t.workDate).where(sql`deleted_at is null`),
 ]);
@@ -381,6 +406,7 @@ export const payments = pgTable("payments", {
 
 // Who deleted what and when (MCP delete tools). `snapshot` holds the record as it was before deletion.
 export const auditLog = pgTable("audit_log", {
+  staffActor: integer("staff_actor").default(sql`crm_scope.uid()`),
   id: serial("id").primaryKey(),
   at: timestamp("at").notNull().defaultNow(),
   actor: text("actor").notNull(),
@@ -419,6 +445,7 @@ export const securityRateLimits = pgTable("security_rate_limits", {
 // Internal owner-only operational history. IDs deliberately have no foreign keys:
 // history survives source deletion, and is never part of a client report.
 export const ownerActivityLog = pgTable("owner_activity_log", {
+  actorId: integer("actor_id").default(sql`crm_scope.uid()`),
   id: serial("id").primaryKey(),
   at: timestamp("at").notNull().default(sql`clock_timestamp() AT TIME ZONE 'UTC'`),
   entity: text("entity").notNull(),
@@ -436,3 +463,38 @@ export const ownerActivityLog = pgTable("owner_activity_log", {
   index("owner_activity_log_project_idx").on(t.projectId),
   index("owner_activity_log_company_idx").on(t.companyId),
 ]);
+
+export const roles = pgTable("team_roles", {
+  id: serial("id").primaryKey(), name: text("name").notNull().unique(),
+  permissions: text("permissions").array().notNull(), builtin: boolean("builtin").notNull().default(false),
+});
+export const grants = pgTable("team_grants", {
+  id: serial("id").primaryKey(), userId: integer("user_id").notNull().references(() => staff.id),
+  roleId: integer("role_id").notNull().references(() => roles.id),
+  projectId: integer("project_id").references(() => projects.id, { onDelete: "cascade" }),
+  companyId: integer("company_id").references(() => companies.id, { onDelete: "cascade" }),
+},t=>[
+  uniqueIndex("team_grant_target").on(t.userId,sql`coalesce(${t.projectId},0)`,sql`coalesce(${t.companyId},0)`),
+  index("team_grants_role_idx").on(t.roleId),index("team_grants_project_idx").on(t.projectId),index("team_grants_company_idx").on(t.companyId),
+  check("team_grant_scope",sql`num_nonnulls(${t.projectId}, ${t.companyId}) <= 1`),
+]);
+export const noteShares = pgTable("note_shares", {
+  noteId: integer("note_id").notNull().references(() => workspaceNotes.id, { onDelete:"cascade" }),
+  userId: integer("user_id").notNull().references(() => staff.id),
+}, t => [index("note_recipient").on(t.userId),uniqueIndex("note_share_pair").on(t.noteId,t.userId)]);
+export const taskPrefs = pgTable("task_preferences", {
+  taskId: integer("task_id").notNull().references(() => followups.id, { onDelete:"cascade" }),
+  userId: integer("user_id").notNull().references(() => staff.id),
+  myDayOn: text("my_day_on").notNull().default(""), snoozedUntil: timestamp("snoozed_until"),
+}, t => [index("prefs_user_idx").on(t.userId),uniqueIndex("task_preferences_pair").on(t.taskId,t.userId)]);
+export const notifications = pgTable("notifications", {
+  id: serial("id").primaryKey(), taskId: integer("task_id").notNull().references(() => followups.id,{onDelete:"cascade"}),
+  actorId: integer("actor_id").notNull().references(() => staff.id),
+  recipientId: integer("recipient_id").notNull().references(() => staff.id),
+  eventId: integer("event_id").notNull(), kind: text("kind").notNull(),
+  createdAt: timestamp("created_at").notNull().defaultNow(), readAt: timestamp("read_at"),
+},t=>[index("notify_task_idx").on(t.taskId),index("notify_actor_idx").on(t.actorId),uniqueIndex("notify_event_recipient").on(t.eventId,t.recipientId),index("notify_inbox").on(t.recipientId,t.id.desc())]);
+export const teamAudit = pgTable("team_audit",{
+  id: serial("id").primaryKey(), actorId: integer("actor_id").notNull(), action:text("action").notNull(),
+  targetId:integer("target_id").notNull(), source:text("source").notNull(), at:timestamp("at").notNull().defaultNow(),
+});

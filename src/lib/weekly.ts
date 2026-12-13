@@ -1,6 +1,7 @@
+import { demand } from "@/db";
 import { RTL, appUrl, box, button, esc, layout, mailConfigured, ownerEmail, sendMail, type Attachment } from "@/lib/email";
 import { C } from "@/lib/brand";
-import { OWNER_NAME, buildClientReport, listClientUsers, recordReportEmail, toClientReport, type ClientReport, type Report, type ReportOptions } from "@/lib/portal";
+import { OWNER_NAME, redactTeamText, buildClientReport, listClientUsers, recordReportEmail, toClientReport, type ClientReport, type Report, type ReportOptions } from "@/lib/portal";
 import { CrmError } from "@/lib/crm";
 import { formatDate, formatHours, relativeLabel } from "@/lib/dates";
 import { noteExcerpt } from "@/lib/markdown";
@@ -62,6 +63,7 @@ export const weeklyHtml = reportHtml;
 export type SendOptions = ReportOptions & { companyId: number; note?: string; to?: string; cc?: string[]; copyToOwner?: boolean; force?: boolean; onlyToOwner?: boolean };
 
 export async function sendReport(opts: SendOptions) {
+  await demand("reports.send",null,opts.companyId);
   if (!mailConfigured()) throw new CrmError("ارسال ایمیل پیکربندی نشده است.");
   const report = await buildClientReport(opts.companyId, opts);
   // Review copy: goes ONLY to the owner, never to a client, and is not recorded as "sent to the client".
@@ -75,7 +77,7 @@ export async function sendReport(opts: SendOptions) {
   const cc = review ? [] : [...new Set((opts.cc ?? []).map(e => e.toLowerCase()))].filter(e => allowed.includes(e) && e !== to);
   if (!review && report.alreadySentAt && !opts.force) throw new CrmError("گزارش این بازه قبلاً ارسال شده است. برای ارسال دوباره، تایید کنید.");
 
-  const note = [review ? "نسخه‌ی بررسی برای شماست؛ برای کارفرما ارسال نشده است." : "", (opts.note ?? "").trim()].filter(Boolean).join("\n");
+  const note = [review ? "نسخه‌ی بررسی برای شماست؛ برای کارفرما ارسال نشده است." : "", await redactTeamText((opts.note ?? "").trim())].filter(Boolean).join("\n");
   const summary = reportSummaryText(report);
   let attachments: Attachment[] = [];
   let pdf = true;

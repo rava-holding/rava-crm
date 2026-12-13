@@ -19,6 +19,8 @@ export default async function ForgotPage({ searchParams }: { searchParams: Promi
       }
     >
       <form className="auth-form" method="post" action="/api/auth/forgot">
+        <label className="field">ایمیل حساب<input name="email" type="email" dir="ltr" autoComplete="username" placeholder="name@example.com" /></label>
+        <small>برای بازیابی رمز با حساب مالک می‌توانید ایمیل را خالی بگذارید.</small>
         {sent ? (
           <div className="notice notice-success auth-notice" role="status">
             <CheckCircle2 size={17} aria-hidden="true" />

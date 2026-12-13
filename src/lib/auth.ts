@@ -1,6 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import { and, eq, gte, lt } from "drizzle-orm";
-import { db } from "@/db";
+import { actor, db, demand } from "@/db";
 import { authSessions, securityNonces } from "@/db/schema";
 import { FILE_CATEGORIES, type FileCategory } from "@/lib/constants";
 
@@ -67,8 +67,12 @@ async function sessionData(token: string | undefined, kind: SessionKind) {
 }
 
 /** New sessions are unpredictable and server-revocable. Legacy v1 cookies are deliberately rejected. */
-export const createSession = () => session("admin");
-export async function verifySession(token: string | undefined) { return !!(await sessionData(token, "admin")); }
+export const createSession = (userId = 1) => session("admin", String(userId));
+export async function sessionUser(token: string | undefined) {
+  const row = await sessionData(token,"admin");
+  return row && /^[1-9]\d*$/.test(row.subject) ? Number(row.subject) : null;
+}
+export async function verifySession(token: string | undefined) { return !!(await sessionUser(token)); }
 export async function createClientSession(email: string) {
   const subject = emailKey(email);
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(subject) || subject.length > 254) throw new Error("Invalid client email");
@@ -96,19 +100,22 @@ export function checkMcpToken(token: string | null | undefined) {
 export async function createUploadToken(projectId: number, category: FileCategory) {
   if (!Number.isSafeInteger(projectId) || projectId <= 0 || !FILE_CATEGORIES.includes(category)) throw new Error("Invalid upload scope");
   const expires = Date.now() + UPLOAD_LINK_MINUTES * 60_000;
-  const body = `${expires}.${projectId}.${FILE_CATEGORIES.indexOf(category)}.${nonce()}`;
+  await demand("files.create",projectId);
+  if(category==="قرارداد") await demand("contracts.edit",projectId);
+  const body = `${expires}.${projectId}.${FILE_CATEGORIES.indexOf(category)}.${nonce()}.${actor()?.id??1}`;
   return `${body}.${await hmac(`upload:${body}`)}`;
 }
 
 export async function verifyUploadToken(token: string | undefined) {
   if (!token || token.length > 256) return null;
   const parts = token.split(".");
-  if (parts.length !== 5) return null;
-  const [expires, projectId, categoryIndex, id, sig] = parts;
+  if (parts.length !== 6) return null;
+  const [expires, projectId, categoryIndex, id, user, sig] = parts;
+  if(!/^[1-9]\d{0,9}$/.test(user)) return null;
   if (!validTime(expires) || !/^[1-9]\d{0,9}$/.test(projectId) || !/^[0-2]$/.test(categoryIndex) || !/^[a-f0-9]{48}$/.test(id) || !/^[a-f0-9]{64}$/.test(sig)) return null;
-  if (!safeEqual(sig, await hmac(`upload:${expires}.${projectId}.${categoryIndex}.${id}`))) return null;
+  if (!safeEqual(sig, await hmac(`upload:${expires}.${projectId}.${categoryIndex}.${id}.${user}`))) return null;
   const category = FILE_CATEGORIES[Number(categoryIndex)];
-  return category ? { projectId: Number(projectId), category, expires: Number(expires), id } : null;
+  return category ? { userId:Number(user), projectId: Number(projectId), category, expires: Number(expires), id } : null;
 }
 
 export async function consumeUploadToken(token: string) {

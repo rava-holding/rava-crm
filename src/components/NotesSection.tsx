@@ -2,6 +2,8 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { Bot, Pin, Plus, RotateCcw, Search, Star, Trash2, X } from "lucide-react";
+import {changeTeam} from "./TeamPanel";
+import type {TeamInfo} from "@/lib/permissions";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { ComboInput, Select } from "@/components/Select";
 import { WORKSPACE_ALL, WORKSPACE_BUSINESS, WORKSPACE_PERSONAL, type WorkspaceFilter } from "@/lib/constants";
@@ -9,6 +11,7 @@ import { digits, formatDate } from "@/lib/dates";
 import { normalizeSearch } from "@/lib/tags";
 
 export type WorkspaceNoteRow = {
+  ownerId:number;
   id: number;
   title: string;
   body: string;
@@ -26,7 +29,8 @@ type Act = (name: string, payload: Record<string, unknown>, success?: string) =>
 type Project = { id: number; name: string };
 type Company = { id: number; name: string };
 
-export function NotesSection({ notes, noteCategoryNames, workspace, projects, companies, act }: {
+export function NotesSection({ team, reload, notes, noteCategoryNames, workspace, projects, companies, act }: {
+  team?:TeamInfo; reload:()=>Promise<unknown>;
   notes: WorkspaceNoteRow[];
   noteCategoryNames: string[];
   workspace: WorkspaceFilter;
@@ -51,12 +55,20 @@ export function NotesSection({ notes, noteCategoryNames, workspace, projects, co
     return () => document.removeEventListener("keydown", onKey);
   }, [modal, busy]);
 
+  const [view,setView]=useState("all");
+  const [sharing,setSharing]=useState<WorkspaceNoteRow|null>(null);
+  const [preview,setPreview]=useState<WorkspaceNoteRow|null>(null);
+  const [recipients,setRecipients]=useState<number[]>([]);
+  const [shareError,setShareError]=useState("");
   const workspaceNotes = useMemo(() => notes.filter(n => {
+    if(view==="mine" && n.ownerId!==team?.me.id)return false;
+    if(view==="received" && n.ownerId===team?.me.id)return false;
+    if(view==="sent" && !team?.shares.some(s=>s.noteId===n.id))return false;
     const ws = n.workspaceType || WORKSPACE_BUSINESS;
     if (workspace === WORKSPACE_BUSINESS && ws !== WORKSPACE_BUSINESS) return false;
     if (workspace === WORKSPACE_PERSONAL && ws !== WORKSPACE_PERSONAL) return false;
     return true;
-  }), [notes, workspace]);
+  }), [notes, workspace, view, team]);
 
   const categories = useMemo(() => [...new Set([...noteCategoryNames, ...workspaceNotes.map(n => n.category).filter(Boolean)])].sort((a, b) => a.localeCompare(b, "fa")), [noteCategoryNames, workspaceNotes]);
   const countByCat = useMemo(() => {
@@ -93,6 +105,7 @@ export function NotesSection({ notes, noteCategoryNames, workspace, projects, co
   };
 
   const openEdit = (n: WorkspaceNoteRow) => {
+    if(n.ownerId!==team?.me.id){setPreview(n);return;}
     setEditId(n.id);
     setForm({
       title: n.title,
@@ -156,6 +169,9 @@ export function NotesSection({ notes, noteCategoryNames, workspace, projects, co
       </div>
     </div>
 
+    <div className="team-buttons team-tabs">
+    {[["all","همه"],["mine","یادداشت‌های من"],["received","مشترک با من"],["sent","اشتراک‌های من"]].map(([key,title])=><button key={key} className={view===key?"button-primary button-sm":"button-soft button-sm"} onClick={()=>{setView(key);setCategory("همه");}}>{title}</button>)}
+    </div>
     <div className="list-toolbar notes-toolbar">
       <div className="filter-tabs filter-tabs-scroll" role="tablist" aria-label="فیلتر دسته‌بندی یادداشت‌ها">
         {["همه", ...categories].map(c => {
@@ -186,7 +202,7 @@ export function NotesSection({ notes, noteCategoryNames, workspace, projects, co
                 data-tip={n.pinned ? "برداشتن پین" : "پین کردن در بالا"}
                 aria-label={n.pinned ? "برداشتن پین یادداشت" : "پین کردن یادداشت"}
                 aria-pressed={n.pinned}
-                onClick={() => void togglePin(n)}
+                hidden={n.ownerId!==team?.me.id} onClick={() => void togglePin(n)}
               >
                 <Star size={15} fill={n.pinned ? "currentColor" : "none"} />
               </button>
@@ -201,8 +217,9 @@ export function NotesSection({ notes, noteCategoryNames, workspace, projects, co
               <div className="note-meta">{[comp(n.companyId)?.name, proj(n.projectId)?.name].filter(Boolean).join(" · ")}</div>
             )}
             <div className="note-card-actions">
-              <button type="button" className="button-soft button-sm" onClick={() => openEdit(n)}>مشاهده و ویرایش</button>
-              <button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف یادداشت ${n.title}`} data-tip="حذف" onClick={() => void remove(n)}><Trash2 size={15} /></button>
+              <button type="button" className="button-soft button-sm" onClick={() => openEdit(n)}>{n.ownerId===team?.me.id?"مشاهده و ویرایش":"مطالعه"}</button>
+              {n.ownerId===team?.me.id?<><button className="button-soft button-sm" onClick={()=>{setRecipients(team.shares.filter(s=>s.noteId===n.id).map(s=>s.userId));setSharing(n);setShareError("");}}>{team.shares.some(s=>s.noteId===n.id)?"مدیریت اشتراک":"اشتراک‌گذاری"}</button>
+              <button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف یادداشت ${n.title}`} data-tip="حذف" onClick={() => void remove(n)}><Trash2 size={15} /></button></>:<small>از {team?.people.find(p=>p.id===n.ownerId)?.name??"همکار"} · فقط خواندن</small>}
             </div>
           </article>
         ))}
@@ -220,6 +237,21 @@ export function NotesSection({ notes, noteCategoryNames, workspace, projects, co
       </div>
     )}
 
+    {(sharing||preview)&&<div className="modal-backdrop">
+      <div className="modal-card" role="dialog" aria-modal="true" aria-label="یادداشت مشترک">
+        <div className="modal-top"><h2>{sharing?"اشتراک‌گذاری یادداشت":preview?.title}</h2><button className="icon-button" aria-label="بستن" onClick={()=>{setSharing(null);setPreview(null)}}><X size={18}/></button></div>
+        {preview?<div className="modal-form team-note">{preview.body}</div>:sharing&&<div className="modal-form">
+          <strong>{sharing.title}</strong><p>فقط افراد انتخاب‌شده این یادداشت را می‌خوانند. با برداشتن تیک، دسترسی قطع می‌شود.</p>
+          <div className="team-checks">{team?.people.filter(p=>p.id!==team.me.id).map(p=><label key={p.id}><input type="checkbox" checked={recipients.includes(p.id)} onChange={e=>setRecipients(e.target.checked?[...recipients,p.id]:recipients.filter(id=>id!==p.id))}/>{p.name}</label>)}</div>
+          {shareError&&<span role="alert">{shareError}</span>}
+          <button className="button-primary" disabled={busy} onClick={async()=>{
+            setBusy(true);
+            try{await changeTeam("share",{noteId:sharing.id,userIds:recipients});await reload();setSharing(null);}
+            catch(e){setShareError(e instanceof Error?e.message:"خطا در اشتراک");}finally{setBusy(false);}
+          }}>{recipients.length?"ذخیره دسترسی":"خصوصی کردن"}</button>
+        </div>}
+      </div>
+    </div>}
     {modal && (
       <div className="modal-backdrop" onMouseDown={e => { if (e.target === e.currentTarget && !busy) setModal(null); }}>
         <div className="modal-card" role="dialog" aria-modal="true" aria-labelledby="note-modal-title">

@@ -11,7 +11,7 @@ import { addDaysISO, dateToISO, daysFromToday, digits, formatDate, relativeLabel
 
 // The task sheet: the CRM home page. One row per task (follow-up), inline editing, sub-tasks, snooze.
 
-export type SheetTask = { id: number; projectId: number | null; companyId: number | null; parentId: number | null; title: string; dueDate: string; status: string; isDone: boolean; priority: string; assignee: string; ownerSide: string; sharedWithClient: boolean; workspaceType?: string; personalCategory?: string; myDayOn?: string; personalAmountRial?: number | null; personalFinanceNote?: string; recurrenceRuleId?: number | null; snoozedUntil: string | null; createdAt: string };
+export type SheetTask = { assigneeId?:number|null; id: number; projectId: number | null; companyId: number | null; parentId: number | null; title: string; dueDate: string; status: string; isDone: boolean; priority: string; assignee: string; ownerSide: string; sharedWithClient: boolean; workspaceType?: string; personalCategory?: string; myDayOn?: string; personalAmountRial?: number | null; personalFinanceNote?: string; recurrenceRuleId?: number | null; snoozedUntil: string | null; createdAt: string };
 type SheetProject = { id: number; name: string; companyId: number | null };
 type SheetCompany = { id: number; name: string };
 type SheetComment = { followupId: number; body: string };
@@ -23,7 +23,7 @@ const STATUS_TONE: Record<string, Option["tone"]> = { "در جریان": "primar
 const STATUS_OPTIONS: Option[] = TASK_STATUSES.map(s => ({ value: s, label: s, tone: STATUS_TONE[s] }));
 const PRIORITY_OPTIONS: Option[] = PRIORITIES.map(p => ({ value: p, label: p, tone: PRIORITY_TONE[p] }));
 const STATUS_ORDER = ["در جریان", "باز", TASK_ON_HOLD, "انجام‌شده", TASK_CANCELLED];
-const FILTERS = [["active", "فعال"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["cancelled", "لغوشده"], ["all", "همه"]] as const;
+const FILTERS = [["active", "فعال"], ["my_day", "روز من"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["cancelled", "لغوشده"], ["all", "همه"]] as const;
 const PERSONAL_FILTERS = [["active", "فعال"], ["my_day", "روز من"], ["today", "امروز و عقب‌افتاده"], ["snoozed", "اسنوزشده"], ["done", "انجام‌شده"], ["cancelled", "لغوشده"], ["all", "همه"]] as const;
 type FilterKey = typeof FILTERS[number][0] | typeof PERSONAL_FILTERS[number][0];
 const chipKind = (s: string) => s === "در جریان" ? "doing" : s === "باز" ? "open" : s === TASK_ON_HOLD ? "hold" : s === TASK_CANCELLED ? "cancelled" : "done";
@@ -110,7 +110,8 @@ function SnoozeMenu({ task, anchor, now, onClose, onSnooze }: { task: SheetTask;
   </div>;
 }
 
-export default function TaskSheet({ mode = "business", tasks, projects, companies, comments, personalCategoryNames, act, onEdit, onRemove, onOpenProject }: {
+export default function TaskSheet({ can,quickAdd,members,userId,mode = "business", tasks, projects, companies, comments, personalCategoryNames, act, onEdit, onRemove, onOpenProject }: {
+  can:(task:SheetTask,key:string)=>boolean;quickAdd:boolean;members:{name:string;id:number}[];userId?:number;
   mode?: "business" | "personal" | "all"; tasks: SheetTask[]; projects: SheetProject[]; companies: SheetCompany[]; comments: SheetComment[];
   personalCategoryNames?: string[]; act: Act; onEdit: (t: SheetTask) => void; onRemove: (t: SheetTask) => void; onOpenProject: (id: number) => void;
 }) {
@@ -121,7 +122,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
     [personal, mixed],
   );
   const filterDefs = personal ? PERSONAL_FILTERS : FILTERS;
-  const filterStorageKey = personal ? "tasksFilterPersonal" : mixed ? "tasksFilterAll" : "tasksFilter";
+  const filterStorageKey = (personal ? "tasksFilterPersonal" : mixed ? "tasksFilterAll" : "tasksFilter")+"."+userId;
   const filter = useSyncExternalStore(
     subscribeFilter,
     () => {
@@ -264,6 +265,8 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
     const link = proj(t.projectId);
     const company = comp(t.companyId ?? link?.companyId ?? null);
     const isPersonalRow = rowPersonal(t);
+    const editable = can(t,"tasks.edit");
+    const statusAllowed = editable || (t.assigneeId===userId&&can(t,"tasks.self"));
     const note = lastNote.get(t.id);
     const notePreview = note && note.length > 140 ? `${note.slice(0, 137)}…` : note;
     const subParts = isPersonalRow
@@ -283,7 +286,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
             type="button"
             className={`task-check ${t.isDone ? "checked" : ""}`}
             aria-label={t.isDone ? "باز کردن تسک" : "علامت‌زدن تسک به‌عنوان انجام‌شده"}
-            aria-pressed={t.isDone}
+            disabled={!statusAllowed} aria-pressed={t.isDone}
             data-tip={t.isDone ? "باز کردن" : "انجام شد"}
             onClick={() => act("followup.toggle", { id: t.id, isDone: !t.isDone }, t.isDone ? "تسک باز شد" : "تسک انجام شد")}
           >
@@ -344,14 +347,14 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
                 )}
               </div>
               <span className="ts-hover">
-                <button type="button" className="icon-button tiny icon-hover-scale" aria-label="افزودن زیرتسک" data-tip="افزودن زیرتسک" onClick={() => { setSubFor(t.id); setSubTitle(""); setCollapsed(s => { const n = new Set(s); n.delete(t.id); return n; }); }}><Plus size={14} /></button>
-                <button type="button" className="icon-button tiny icon-hover-edit" aria-label="ویرایش سریع عنوان" data-tip="ویرایش عنوان" onClick={() => setEditing({ id: t.id, value: t.title })}><Pencil size={13} /></button>
-                <button type="button" className="icon-button tiny danger-on-hover icon-hover-trash" aria-label="حذف تسک" data-tip="حذف" onClick={() => onRemove(t)}><Trash2 size={13} /></button>
+                <button type="button" disabled={!can(t,"tasks.create")} className="icon-button tiny icon-hover-scale" aria-label="افزودن زیرتسک" data-tip="افزودن زیرتسک" onClick={() => { setSubFor(t.id); setSubTitle(""); setCollapsed(s => { const n = new Set(s); n.delete(t.id); return n; }); }}><Plus size={14} /></button>
+                <button type="button" disabled={!editable} className="icon-button tiny icon-hover-edit" aria-label="ویرایش سریع عنوان" data-tip="ویرایش عنوان" onClick={() => setEditing({ id: t.id, value: t.title })}><Pencil size={13} /></button>
+                <button type="button" disabled={!can(t,"tasks.delete")} className="icon-button tiny danger-on-hover icon-hover-trash" aria-label="حذف تسک" data-tip="حذف" onClick={() => onRemove(t)}><Trash2 size={13} /></button>
               </span>
             </div>
           </div>
         </td>
-        {personal && (
+        {(
           <td className="ts-cell ts-myday" data-label="روز من">
             <button
               type="button"
@@ -366,10 +369,10 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
           </td>
         )}
         <td className="ts-cell ts-status" data-label="وضعیت">
-          <Select className="ts-sel" ariaLabel="وضعیت تسک" minPopWidth={150} value={t.status} onChange={v => set(t, { status: v })} options={STATUS_OPTIONS} />
+          <Select className="ts-sel" disabled={!statusAllowed} ariaLabel="وضعیت تسک" minPopWidth={150} value={t.status} onChange={v => set(t, { status: v })} options={STATUS_OPTIONS} />
         </td>
         <td className="ts-cell ts-priority" data-label="اولویت">
-          <Select className="ts-sel" ariaLabel="اولویت تسک" minPopWidth={132} value={t.priority} onChange={v => set(t, { priority: v })} options={PRIORITY_OPTIONS} />
+          <Select className="ts-sel" disabled={!editable} ariaLabel="اولویت تسک" minPopWidth={132} value={t.priority} onChange={v => set(t, { priority: v })} options={PRIORITY_OPTIONS} />
         </td>
         {isPersonalRow ? (
           <td className="ts-cell ts-category" data-label="دسته">
@@ -378,7 +381,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
         ) : (
           <td className="ts-cell ts-link" data-label="پروژه / شرکت">
             <div className="ts-link-inner">
-              <Select className="ts-sel" ariaLabel="پروژه یا شرکت مرتبط" minPopWidth={240} searchable value={linkValue(t)} onChange={v => setLink(t, v)} placeholder="—" options={projectOptions} />
+              <Select className="ts-sel" disabled={!editable} ariaLabel="پروژه یا شرکت مرتبط" minPopWidth={240} searchable value={linkValue(t)} onChange={v => setLink(t, v)} placeholder="—" options={projectOptions} />
               {link && (
                 <button className="ts-project-open" type="button" aria-label={`باز کردن پروژهٔ ${link.name}`} data-tip="باز کردن پروژه" onClick={() => onOpenProject(link.id)}>
                   <ArrowUpLeft size={13} />
@@ -388,7 +391,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
           </td>
         )}
         <td className={`ts-cell ts-due ${overdue ? "overdue" : dueToday ? "due-today" : ""}`} data-label="موعد">
-          <DueCell task={t} overdue={overdue} dueToday={dueToday} onChange={v => set(t, { dueDate: v })} />
+          {editable?<DueCell task={t} overdue={overdue} dueToday={dueToday} onChange={v => set(t, { dueDate: v })} />:t.dueDate?formatDate(t.dueDate):"—"}
         </td>
         <td className="ts-cell ts-snooze-cell" data-label="اسنوز">
           {t.isDone
@@ -400,7 +403,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
         </td>
         {!personal && (
           <td className="ts-cell ts-assignee" data-label="مسئول">
-            {isPersonalRow ? <span className="ts-dash">—</span> : <AssigneeCell value={t.assignee} suggestions={assignees} onChange={v => set(t, { assignee: v })} />}
+            {isPersonalRow ? <span className="ts-dash">—</span> : !editable ? t.assignee||"—":t.ownerSide==="client"?<AssigneeCell value={t.assignee} suggestions={assignees} onChange={v => set(t, { assignee: v })} />:<Select ariaLabel="مسئول تسک" value={String(t.assigneeId??"")} options={[{value:"",label:!t.assigneeId&&t.assignee?t.assignee:"بدون مسئول"},...members.map(m=>({value:String(m.id),label:m.name}))]} onChange={v=>set(t,{assigneeId:v?Number(v):null})}/>}
           </td>
         )}
       </tr>
@@ -470,7 +473,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
           <tr>
             <th className="ts-col-check"><span className="sr-only">انجام</span></th>
             <th className="ts-col-title">عنوان</th>
-            {personal && <th className="ts-col-myday">روز من</th>}
+            <th className="ts-col-myday">روز من</th>
             <th className="ts-col-status">وضعیت</th>
             <th className="ts-col-priority">اولویت</th>
             <th className={personal ? "ts-col-category" : "ts-col-link"}>{personal ? "دسته" : mixed ? "پروژه / دسته" : "پروژه / شرکت"}</th>
@@ -497,7 +500,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
               </Fragment>
             );
           })}
-          <tr className="ts-add-row">
+          {(personal||quickAdd)&&<tr className="ts-add-row">
             <td colSpan={colCount}>
               <div className="ts-add">
                 {adding ? <Loader size={16} /> : <Plus size={15} aria-hidden="true" />}
@@ -513,7 +516,7 @@ export default function TaskSheet({ mode = "business", tasks, projects, companie
                 {newTitle.trim() && <kbd className="search-kbd" aria-hidden="true">Enter</kbd>}
               </div>
             </td>
-          </tr>
+          </tr>}
         </tbody>
       </table>
       {total === 0 && (

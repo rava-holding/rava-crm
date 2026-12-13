@@ -8,7 +8,7 @@ import { BRAND } from "@/lib/brand";
 export const metadata: Metadata = { title: `ورود به سامانه | ${BRAND.name}` };
 
 const errors: Record<string, string> = {
-  wrong: "رمز عبور درست نیست.",
+  wrong: "ایمیل یا رمز عبور درست نیست.",
   locked: "تلاش‌های زیادی ناموفق بود. ۱۵ دقیقه دیگر دوباره امتحان کنید.",
 };
 
@@ -20,7 +20,9 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
       footer={<Link className="auth-link" href="/login/forgot">فراموشی رمز عبور</Link>}
     >
       <form className="auth-form" method="post" action="/api/auth/login">
-        <PasswordInput name="password" label="رمز عبور" autoFocus autoComplete="current-password" />
+        <label className="field">ایمیل حساب<input name="email" type="email" dir="ltr" autoComplete="username" placeholder="name@example.com" /></label>
+        <small>برای ورود با حساب مالک می‌توانید ایمیل را خالی بگذارید.</small>
+        <PasswordInput name="password" label="رمز عبور" autoComplete="current-password" />
         {reset === "ok" && (
           <div className="notice notice-success auth-notice" role="status">
             <CheckCircle2 size={17} aria-hidden="true" />

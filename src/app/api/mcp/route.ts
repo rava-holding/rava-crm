@@ -1,4 +1,4 @@
-import { checkMcpToken } from "@/lib/auth";
+import { mcpUser, mcpIdentity } from "@/lib/team-auth";
 import { mcpHandler } from "@/lib/mcp";
 import { crossOriginResponse } from "@/lib/request-security";
 
@@ -22,12 +22,13 @@ async function handler(request: Request) {
   const blocked = crossOriginResponse(request);
   if (blocked) return blocked;
   const token = extractBearerToken(request.headers.get("authorization"));
-  if (!token || token.length > 512 || !checkMcpToken(token)) {
+  const id = token && token.length <= 512 ? await mcpUser(token) : null;
+  if (!id) {
     return new Response("Unauthorized", {
       status: 401,
       headers: { "WWW-Authenticate": "Bearer", "Cache-Control": "no-store", Vary: "Authorization" },
     });
   }
-  return withAuthHeaders(await mcpHandler(request));
+  return withAuthHeaders(await mcpIdentity.run(id, () => mcpHandler(request)));
 }
 export { handler as GET, handler as POST, handler as DELETE };

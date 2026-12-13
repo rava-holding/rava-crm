@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
-import { db } from "@/db";
+import { db, actor, can, Forbidden } from "@/db";
 import { and, asc, desc, eq, getTableColumns, gte, inArray, isNull, lte, sql } from "drizzle-orm";
-import { activities, authSessions, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
+import { staff, activities, authSessions, clientUsers, companies, followups, loginTokens, projects, reportApprovals, reportComments, reportEmails, timeEntries } from "@/db/schema";
 import { CrmError, date, has, number, one, text, type Input } from "@/lib/crm";
 import { groupValues, parseSectionBy, parseTag, type SectionBy } from "@/lib/tags";
 import { MINUTES_STEP, currentMonth, dateToISO, jalaliMonth, jalaliMonthRange, monthLabel, normalizeMonth, parseDuration, periodRange, shiftMonth, todayISO, weekRange, type Period, type PeriodKind } from "@/lib/dates";
@@ -36,7 +36,17 @@ async function entryValues(input: Input, partial: boolean) {
     await one(db.select({ id: projects.id }).from(projects).where(and(eq(projects.id, projectId), isNull(projects.deletedAt))), "پروژه پیدا نشد.");
     v.projectId = projectId;
   }
-  if (!partial || has(input, "person")) { v.person = text(input.person); if (!v.person) throw new CrmError("نام نفر الزامی است."); }
+  const requester = actor();
+  if (has(input,"internalNote")) v.internalNote = text(input.internalNote);
+  if (requester && (!partial || has(input,"userId") || has(input,"person"))) {
+    const id = number(input.userId) || requester.id;
+    const member = await one(db.select({name:staff.name}).from(staff).where(and(eq(staff.id,id),eq(staff.status,"active"))),"همکار پیدا نشد.");
+    const label = id===1 ? OWNER_NAME : member.name;
+    // Keep an explicit legacy person label for a manager recording historical hours.
+    const manual = !number(input.userId) && text(input.person) && (partial || text(input.person)!==label) && await can("time.edit",v.projectId);
+    v.userId = manual ? null : id;
+    v.person = manual ? text(input.person) : label;
+  } else if (!partial || has(input, "person")) { v.person = text(input.person); if (!v.person) throw new CrmError("نام نفر الزامی است."); }
   if (!partial || has(input, "hours") || has(input, "minutes")) {
     const minutes = has(input, "minutes") ? Math.round(number(input.minutes)) : parseDuration(input.hours);
     if (!minutes || minutes < MINUTES_STEP || minutes > 1440) throw new CrmError("مدت نامعتبر است. حداقل نیم‌ساعت و حداکثر ۲۴ ساعت در یک ورودی.");
@@ -44,7 +54,7 @@ async function entryValues(input: Input, partial: boolean) {
     v.minutes = minutes;
   }
   if (!partial || has(input, "workDate")) v.workDate = date(input.workDate) || todayISO();
-  if (!partial || has(input, "description")) v.description = text(input.description);
+  if (!partial || has(input, "description")) v.description = text(input.description) || "خدمات پروژه";
   if (has(input, "tags")) v.tags = normalizeTags(input.tags);
   return v;
 }
@@ -315,10 +325,11 @@ async function clientReportComments(companyId: number, month: string) {
 export async function getClientReport(email: string, companyId: number, month?: string) {
   const user = await clientUser(email, companyId);
   const summary = await getTimeSummary(companyId, month);
-  const entries = (await listTimeEntries({ companyId, month: summary.month }))
+  const rows = await listTimeEntries({ companyId, month: summary.month });
+  const entries = rows
     .map(e => ({ id: e.id, workDate: e.workDate, projectName: e.projectName, minutes: e.minutes, description: e.description, tags: e.tags }));
   const [tasks, comments, approval] = await Promise.all([sharedTasks(companyId), clientReportComments(companyId, summary.month), approvalFor(companyId, summary.month, summary.monthMinutes)]);
-  return {
+  return redactTeamText({
     viewer: { name: user.name, email: user.email },
     company: summary.company,
     month: summary.month,
@@ -337,7 +348,7 @@ export async function getClientReport(email: string, companyId: number, month?: 
     tasks,
     comments: comments.map(c => ({ id: c.id, month: c.month, entryId: c.entryId, taskId: c.taskId, authorKind: c.authorKind, authorName: c.authorKind === "owner" ? OWNER_NAME : c.authorName, body: c.body, createdAt: c.createdAt })),
     approval,
-  };
+  }, rows.map(e => e.person));
 }
 
 export async function approveMonth(email: string, companyId: number, month: string) {
@@ -402,6 +413,7 @@ export async function clientToggleTask(email: string, taskId: number, isDone: bo
 export type ReportOptions = { kind?: PeriodKind; anchor?: string; from?: string; until?: string; activityIds?: number[]; tag?: string; sectionBy?: string };
 
 export async function buildReport(companyId: number, opts: ReportOptions = {}) {
+  if(actor() && !(await db.execute(sql`select crm_scope.can_report(${companyId}) ok`)).rows[0].ok) throw new Forbidden();
   const company = await one(db.select().from(companies).where(and(eq(companies.id, companyId), isNull(companies.deletedAt))), "شرکت پیدا نشد.");
   const kind = opts.kind ?? "week";
   // Dates may arrive as Jalali ("1405-08-03") or Gregorian; everything below works with Gregorian "YYYY-MM-DD".
@@ -458,7 +470,7 @@ export async function buildReport(companyId: number, opts: ReportOptions = {}) {
 }
 export type Report = Awaited<ReturnType<typeof buildReport>>;
 export type WeeklyReport = Report;
-export type ClientTimeEntry = Omit<Entry, "person" | "createdAt" | "updatedAt" | "deletedAt">;
+export type ClientTimeEntry = Omit<Entry, "person" | "createdBy" | "userId" | "internalNote" | "createdAt" | "updatedAt" | "deletedAt">;
 export type ClientReportSection = { name: string; minutes: number; isOther: boolean; entries: ClientTimeEntry[] };
 export type ClientReport = Omit<Report, "byPerson" | "byTagAll" | "entries" | "sections"> & {
   entries: ClientTimeEntry[];
@@ -484,8 +496,33 @@ export function toClientReport(r: Report | ClientReport): ClientReport {
   };
 }
 
+// Public projections contain free text in several places (chart labels, summaries,
+// task titles, activities and comments). Scrub known names and email addresses
+// only after projection, without rewriting historical text or comment target IDs.
+export async function redactTeamText<T>(payload: T, historical: string[] = []): Promise<T> {
+  const members = await db.select({ name: staff.name, email: staff.email }).from(staff);
+  const names = [OWNER_NAME, ...historical, ...members.flatMap(m => [m.name, m.email ?? ""])];
+  const labels = [...new Set(names.map(s => s.trim()).filter(Boolean))].sort((a,b) => b.length - a.length);
+  const patterns = labels.map(label => {
+    const literal = label.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\s+/g, "[\\s\\u200c]+");
+    return label.length < 3 ? "(?<![\\p{L}\\p{N}])" + literal + "(?![\\p{L}\\p{N}])" : literal;
+  });
+  const matcher = new RegExp(patterns.join("|"), "giu");
+  const metadata = new Set(["viewer", "authorName", "authorKind", "ownerSide", "status", "priority",
+    "kind", "workDate", "start", "end", "monthKey", "dueDate", "date"]);
+  function visit(value: unknown): unknown {
+    if (typeof value === "string") return value.replace(matcher, "تیم راوا");
+    if (Array.isArray(value)) return value.map(visit);
+    if (!value || typeof value !== "object" || value instanceof Date) return value;
+    return Object.fromEntries(Object.entries(value).map(([key,v]) => [key, metadata.has(key) ? v : visit(v)]));
+  }
+  return visit(payload) as T;
+}
+
+
 export async function buildClientReport(companyId: number, opts: ReportOptions = {}): Promise<ClientReport> {
-  return toClientReport(await buildReport(companyId, opts));
+  const report = await buildReport(companyId, opts);
+  return redactTeamText(toClientReport(report), report.entries.map(e => e.person));
 }
 
 export const buildWeeklyReport = (companyId: number, weekStart?: string) => buildReport(companyId, { kind: "week", anchor: weekStart });
