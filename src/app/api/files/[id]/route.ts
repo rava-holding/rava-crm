@@ -1,12 +1,14 @@
 import { getFile } from "@/lib/crm";
-import { requireAdmin } from "@/lib/route-auth";
+import { withStaff } from "@/lib/route-auth";
 import { attachmentDisposition, safeDownloadMime } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  return withStaff(request, () => get(request, { params }));
+}
+async function get(request: Request, { params }: { params: Promise<{ id: string }> }) {
+
   try {
     const raw = (await params).id;
     if (!/^[1-9]\d{0,9}$/.test(raw)) return new Response("Not found", { status: 404 });

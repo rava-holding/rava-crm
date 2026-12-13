@@ -1,15 +1,18 @@
+import { teamInfo } from "@/lib/team";
+import { denied as forbidden } from "@/db";
 import { NextRequest, NextResponse } from "next/server";
 import * as crm from "@/lib/crm";
 import * as portal from "@/lib/portal";
 import { mailConfigured } from "@/lib/email";
 import * as weekly from "@/lib/weekly";
 import * as accounting from "@/lib/accounting";
-import { requireAdmin } from "@/lib/route-auth";
+import { withStaff } from "@/lib/route-auth";
 import { crossOriginResponse, readJson, requestError } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
 const DELETE_KINDS = new Set(["timeEntry", "clientUser", "company", "project", "contact", "activity", "followup", "followupComment", "file", "invoice", "receivedItem", "workspaceNote"]);
 const fail = (error: unknown, fallback: string) => {
+  if (forbidden(error)) return NextResponse.json({error:"دسترسی لازم را ندارید."},{status:403});
   const invalid = requestError(error);
   if (invalid) return invalid;
   if (error instanceof crm.CrmError) return NextResponse.json({ error: error.message }, { status: 400 });
@@ -18,8 +21,10 @@ const fail = (error: unknown, fallback: string) => {
 };
 
 export async function GET(request: NextRequest) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  return withStaff(request, () => get(request));
+}
+async function get(request: NextRequest) {
+
   try {
     const params = request.nextUrl.searchParams;
     // Lazy, small reads for data the dashboard payload no longer carries.
@@ -47,15 +52,17 @@ export async function GET(request: NextRequest) {
     const workspaceType = ws === "PERSONAL" || ws === "BUSINESS" ? ws : undefined;
     // (The old `migrationCandidates` field duplicated a subset of `followups`, which the client already filters itself.)
     const [base, extra, money] = await Promise.all([crm.getAll({ workspaceType }), portal.getPortalAdminData(), accounting.getAccountingData()]);
-    return NextResponse.json({ ...base, ...extra, ...money, mailConfigured: mailConfigured() }, { headers: { "Cache-Control": "no-store" } });
+    return NextResponse.json({ ...base, ...extra, ...money, team: await teamInfo(), mailConfigured: mailConfigured() }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     return fail(error, "دریافت اطلاعات ممکن نشد.");
   }
 }
 
 export async function POST(request: NextRequest) {
-  const denied = await requireAdmin(request);
-  if (denied) return denied;
+  return withStaff(request, () => post(request));
+}
+async function post(request: NextRequest) {
+
   const blocked = crossOriginResponse(request);
   if (blocked) return blocked;
   try {

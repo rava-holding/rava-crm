@@ -1,5 +1,5 @@
-import { db } from "@/db";
-import { activities, auditLog, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, noteCategories, payments, personalCategories, projects, receivedItems, timeEntries, workspaceNotes, ownerActivityLog } from "@/db/schema";
+import { actor, asStaff, db, projectInput, taskInput } from "@/db";
+import { staff, taskPrefs, activities, auditLog, clientUsers, companies, contacts, files, followups, followupComments, followupRecurrence, invoices, noteCategories, payments, personalCategories, projects, receivedItems, timeEntries, workspaceNotes, ownerActivityLog } from "@/db/schema";
 import { and, asc, desc, eq, getTableColumns, ilike, inArray, isNull, lt, or, sql, type SQL } from "drizzle-orm";
 import { normalizeSearch } from "@/lib/tags";
 import { daysFromToday, normalizeDate, todayISO, toJalaliISO } from "@/lib/dates";
@@ -21,6 +21,7 @@ function matchesQuery(query: string | undefined, ...fields: (string | null | und
 
 function applyPersonalInvariants(v: Partial<typeof followups.$inferInsert>, effectiveWorkspace = v.workspaceType) {
   if (!isPersonalWorkspace(effectiveWorkspace)) {
+    if (v.workspaceType === WORKSPACE_BUSINESS) v.personalCategory = "";
     v.personalAmountRial = null;
     v.personalFinanceNote = "";
     return;
@@ -118,6 +119,12 @@ function passesMyDay(f: { myDayOn: string; dueDate: string; isDone: boolean; sno
   if (f.isDone) return false;
   if (f.snoozedUntil && +f.snoozedUntil > now) return false;
   return f.myDayOn === today || f.dueDate === today;
+}
+
+/** The per-user inbox can span both spaces without changing the existing PERSONAL-only my_day scope. */
+export async function listMyDay(workspaceType: WorkspaceType | "ALL" = WORKSPACE_BUSINESS) {
+  const today = todayISO(), now = Date.now();
+  return (await listFollowups("open", undefined, undefined, { workspaceType })).filter(f => passesMyDay(f, today, now));
 }
 
 export async function listFollowups(scope: FollowupScope = "open", projectId?: number, ownerSide?: string, filter: FollowupFilter = {}) {
@@ -335,7 +342,7 @@ export async function migrateFollowupWorkspace(id: number, workspaceType: Worksp
   if (workspaceType === WORKSPACE_PERSONAL && (row.projectId != null || row.companyId != null || linkedChildren.length > 0)) {
     throw new CrmError("تسک یا زیرتسک وصل به مشتری را نمی‌توان مستقیم شخصی کرد؛ ابتدا پیوند را حذف کنید.");
   }
-  const patch: Partial<typeof followups.$inferInsert> = { workspaceType };
+  const patch: Partial<typeof followups.$inferInsert> = { workspaceType, personalFinanceNote:"",personalAmountRial:null,personalCategory:"" };
   if (workspaceType === WORKSPACE_PERSONAL) {
     patch.projectId = null;
     patch.companyId = null;
@@ -454,7 +461,8 @@ export async function getCompany(id: number) {
 }
 
 export async function getFile(id: number) {
-  return one(db.select().from(files).where(and(eq(files.id, id), isNull(files.deletedAt))), "فایل پیدا نشد.");
+  const readable = actor() ? sql`crm_scope.allowed('files.download',${files.projectId})` : undefined;
+  return one(db.select().from(files).where(and(eq(files.id, id), isNull(files.deletedAt), readable)), "فایل پیدا نشد.");
 }
 
 /* ---------- writes ---------- */
@@ -531,7 +539,7 @@ async function projectValues(input: Input, partial: boolean) {
   return v;
 }
 export async function createProject(input: Input) {
-  return one(db.insert(projects).values(await projectValues(input, false) as typeof projects.$inferInsert).returning(), "ساخت پروژه ممکن نشد.");
+  return one(db.insert(actor() ? projectInput : projects).values(await projectValues(input, false) as typeof projects.$inferInsert).returning(), "ساخت پروژه ممکن نشد.");
 }
 export async function updateProject(id: number, input: Input) {
   const values = await projectValues(input, true);
@@ -610,9 +618,9 @@ export function snoozeUntil(input: Input): Date | null | undefined {
 }
 async function followupValues(input: Input, partial: boolean, selfId?: number) {
   const v: Partial<typeof followups.$inferInsert> = {};
-  let cur: { workspaceType: string; projectId: number | null; companyId: number | null; parentId: number | null } | undefined;
+  let cur: { ownerSide:string; assigneeId:number|null; assignee:string; workspaceType: string; projectId: number | null; companyId: number | null; parentId: number | null } | undefined;
   if (partial && selfId) {
-    [cur] = await db.select({ workspaceType: followups.workspaceType, projectId: followups.projectId, companyId: followups.companyId, parentId: followups.parentId })
+    [cur] = await db.select({ ownerSide:followups.ownerSide, assigneeId:followups.assigneeId, assignee:followups.assignee, workspaceType: followups.workspaceType, projectId: followups.projectId, companyId: followups.companyId, parentId: followups.parentId })
       .from(followups).where(and(eq(followups.id, selfId), isNull(followups.deletedAt)));
     if (!cur) throw new CrmError("تسک پیدا نشد.");
   }
@@ -644,6 +652,19 @@ async function followupValues(input: Input, partial: boolean, selfId?: number) {
   if (!personal) {
     if (!partial || has(input, "ownerSide")) v.ownerSide = oneOf(OWNER_SIDES, input.ownerSide, "team");
     if (!partial || has(input, "assignee")) v.assignee = text(input.assignee);
+    const side = v.ownerSide ?? cur?.ownerSide;
+    if (cur && side !== cur.ownerSide && (!has(input,"assignee") || v.assignee === cur.assignee)) v.assignee = "";
+    if (side === "client" && (v.ownerSide || has(input,"assigneeId"))) {
+      v.assigneeId = null;
+    } else if (has(input, "assigneeId") || input.assigneeId === null) {
+      v.assigneeId = number(input.assigneeId) || null;
+      if (v.assigneeId) {
+        const member = await one(db.select({name:staff.name}).from(staff).where(and(eq(staff.id,v.assigneeId),eq(staff.status,"active"))),"همکار فعال پیدا نشد.");
+        v.assignee = v.assigneeId === 1 ? process.env.OWNER_NAME || member.name : member.name;
+      } else v.assignee = cur?.assigneeId ? "" : text(input.assignee);
+    } else if (cur?.assigneeId && has(input,"assignee")) {
+      v.assignee = cur.assignee; // Anonymous text must not replace a linked account's label.
+    }
     if (!partial || has(input, "sharedWithClient")) v.sharedWithClient = Boolean(input.sharedWithClient);
   }
   if (!partial || has(input, "personalCategory")) v.personalCategory = text(input.personalCategory);
@@ -665,7 +686,19 @@ async function followupValues(input: Input, partial: boolean, selfId?: number) {
   applyPersonalInvariants(v, effectiveWorkspace);
   return v;
 }
-export async function createFollowup(input: Input) {
+type TaskPatch = Partial<typeof followups.$inferInsert>;
+async function saveTaskPreferences(taskId: number, patch: TaskPatch) {
+  const userId = actor()!.id;
+  const {myDayOn,snoozedUntil}=patch;
+  const where=and(eq(followups.id,taskId),isNull(followups.deletedAt));
+  const task = await one(db.select().from(followups).where(where),"تسک پیدا نشد.");
+  if (myDayOn===undefined && snoozedUntil===undefined) return task;
+  await db.insert(taskPrefs).values({taskId,userId,myDayOn,snoozedUntil})
+    .onConflictDoUpdate({target:[taskPrefs.taskId,taskPrefs.userId],set:{myDayOn,snoozedUntil}});
+  return one(db.select().from(followups).where(where),"تسک پیدا نشد.");
+}
+export async function createFollowup(input: Input): Promise<typeof followups.$inferSelect> {
+  if(!actor()) return asStaff({id:1,source:"web"},()=>createFollowup(input));
   const v = await followupValues(input, false);
   if (v.parentId && !isPersonalWorkspace(v.workspaceType) && !("projectId" in input) && !("companyId" in input)) {
     const [p] = await db.select({ projectId: followups.projectId, companyId: followups.companyId, workspaceType: followups.workspaceType }).from(followups).where(eq(followups.id, v.parentId));
@@ -673,18 +706,30 @@ export async function createFollowup(input: Input) {
     if (p) v.workspaceType = p.workspaceType;
     applyPersonalInvariants(v);
   }
-  return one(db.insert(followups).values(v as typeof followups.$inferInsert).returning(), "ساخت تسک ممکن نشد.");
+  const { myDayOn, snoozedUntil, ...values } = v;
+  const [saved] = await db.insert(taskInput).values(values as typeof taskInput.$inferInsert).returning({ id: taskInput.id });
+  return saveTaskPreferences(saved.id, { myDayOn, snoozedUntil });
 }
 export async function updateFollowup(id: number, input: Input) {
   const hasAny = Object.values(input).some(val => val !== undefined);
   if (!hasAny) return one(db.select().from(followups).where(and(eq(followups.id, id), isNull(followups.deletedAt))), "تسک پیدا نشد.");
   const values = await followupValues(input, true, id);
+  if (actor()) {
+    const {myDayOn,snoozedUntil,...patch}=values;
+    if (!has(input,"workspaceType") && !has(input,"personalAmountRial") && !has(input,"personalFinanceNote")) {
+      delete patch.personalFinanceNote;
+      delete patch.personalAmountRial;
+    }
+    if(Object.keys(patch).length) await db.update(followups).set(patch).where(and(eq(followups.id,id),isNull(followups.deletedAt)));
+    return saveTaskPreferences(id,{myDayOn,snoozedUntil});
+  }
   if (!Object.keys(values).length) return one(db.select().from(followups).where(and(eq(followups.id, id), isNull(followups.deletedAt))), "تسک پیدا نشد.");
   return one(db.update(followups).set(values).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "تسک پیدا نشد.");
 }
 export async function snoozeFollowup(id: number, input: Input) {
   const until = snoozeUntil(input);
   if (until === undefined) throw new CrmError("زمان اسنوز را مشخص کنید (snoozedUntil، hours یا days).");
+  if(actor()) return saveTaskPreferences(id,{snoozedUntil:until});
   return one(db.update(followups).set({ snoozedUntil: until }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "تسک پیدا نشد.");
 }
 export async function listFollowupComments(followupId: number) {
@@ -744,7 +789,7 @@ export async function getFollowupRecurrence(templateFollowupId: number) {
 }
 
 export async function setFollowupDone(id: number, isDone: boolean) {
-  return one(db.update(followups).set({ isDone, status: isDone ? "انجام‌شده" : "باز", completedAt: isDone ? new Date() : null, ...(isDone ? { snoozedUntil: null } : {}) }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
+  return one(db.update(followups).set({ isDone, status: isDone ? "انجام‌شده" : "باز", completedAt: isDone ? new Date() : null, ...(isDone && !actor() ? { snoozedUntil: null } : {}) }).where(and(eq(followups.id, id), isNull(followups.deletedAt))).returning(), "پیگیری پیدا نشد.");
 }
 
 export const MAX_FILE_DATA_URL = 7_000_000; // ~5MB file as base64

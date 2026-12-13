@@ -11,6 +11,9 @@ import { ThemeToggle } from "@/components/ThemeToggle";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { WorkspaceMigrationModal } from "@/components/WorkspaceMigration";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
+import {TeamPanel} from "@/components/TeamPanel";
+import {TeamInbox} from "@/components/TeamInbox";
+import {permissionsFor,type TeamInfo} from "@/lib/permissions";
 import { McpSection } from "@/components/McpSection";
 import { HoursSection } from "@/components/HoursSection";
 import { CompanyPortalPanel } from "@/components/CompanyPortalPanel";
@@ -38,10 +41,10 @@ type Followup = SheetTask;
 type StoredFile = { id: number; projectId: number; name: string; mime: string; category: string; createdAt: string };
 /** Lookups across ALL time entries; the dashboard itself only preloads the most recent months of entries. */
 type TimeMeta = { months: string[]; people: string[]; tags: string[] };
-type FollowupComment = { id: number; followupId: number; body: string; createdAt: string };
+type FollowupComment = { authorId?:number|null; id: number; followupId: number; body: string; createdAt: string };
 type NoteCategoryRow = { id: number; name: string };
-type Data = { followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; noteCategories: NoteCategoryRow[]; workspaceNotes: WorkspaceNoteRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; timeMeta: TimeMeta; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
-type Section = "projects" | "companies" | "followups" | "notes" | "hours" | "accounting" | "contacts" | "mcp";
+type Data = { team?: TeamInfo; followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; noteCategories: NoteCategoryRow[]; workspaceNotes: WorkspaceNoteRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; timeMeta: TimeMeta; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
+type Section = "projects" | "companies" | "followups" | "notes" | "hours" | "accounting" | "contacts" | "mcp" | "team";
 type Modal = "time" | "clientUser" | "company" | "project" | "contact" | "activity" | "followup" | "file" | null;
 type FollowupRecurrence = { id: number; templateFollowupId: number; freq: string; interval: number; byWeekday: number[]; byJalaliDay: number; until: string; lastExpandedOn: string };
 type PersonalCategoryRow = { id: number; name: string };
@@ -52,7 +55,7 @@ const taskWorkspace = (t: Followup) => (t.workspaceType ?? WORKSPACE_BUSINESS) a
 const isBiz = (t: Followup) => taskWorkspace(t) === WORKSPACE_BUSINESS;
 
 // The current page lives in the URL hash (#/projects/3) so refresh, back/forward and shared links keep the place.
-const SECTIONS: Section[] = ["projects", "companies", "followups", "notes", "hours", "accounting", "contacts", "mcp"];
+const SECTIONS: Section[] = ["projects", "companies", "followups", "notes", "hours", "accounting", "contacts", "mcp", "team"];
 function parseHash(hash: string): { section: Section; id: number | null; sub: string } {
   const [, name, rawId, sub = ""] = hash.replace(/^#/, "").split("/");
   const section = SECTIONS.find(x => x === name) ?? "followups";
@@ -112,19 +115,19 @@ export default function HomePage() {
   const workspace = useSyncExternalStore(
     subscribePref,
     (): WorkspaceFilter => {
-      const saved = readPref("rava.workspace");
+      const saved = readPref("rava.workspace."+(data.team?.me.id??"guest"));
       return saved === WORKSPACE_PERSONAL || saved === WORKSPACE_BUSINESS || saved === WORKSPACE_ALL ? saved : WORKSPACE_ALL;
     },
     () => WORKSPACE_ALL as WorkspaceFilter,
   );
   const sidebarOpen = useSyncExternalStore(
     subscribePref,
-    () => readPref("rava.sidebar") !== "collapsed",
+    () => readPref("rava.sidebar."+(data.team?.me.id??"guest")) !== "collapsed",
     () => true,
   );
   const migrationDismissed = useSyncExternalStore(
     subscribePref,
-    () => readPref("rava.personalMigrationDismissed") === "1",
+    () => readPref("rava.personalMigrationDismissed."+(data.team?.me.id??"guest")) === "1",
     () => true,
   );
 
@@ -176,6 +179,7 @@ export default function HomePage() {
       setData(json);
       setLoadedOnce(true);
       setError("");
+      return json as Data;
     } catch (e) { setError(e instanceof Error ? e.message : "خطا در دریافت اطلاعات"); }
     finally { setLoading(false); }
   }, []);
@@ -184,10 +188,10 @@ export default function HomePage() {
   useEffect(() => { if (toast) { const timer = setTimeout(() => setToast(""), 3400); return () => clearTimeout(timer); } }, [toast]);
 
   const pickWorkspace = (w: WorkspaceFilter) => {
-    writePref("rava.workspace", w);
+    writePref("rava.workspace."+(data.team?.me.id??"guest"), w);
     if (w === WORKSPACE_PERSONAL && section !== "notes") navigate("followups");
   };
-  const toggleSidebar = () => writePref("rava.sidebar", sidebarOpen ? "collapsed" : "open");
+  const toggleSidebar = () => writePref("rava.sidebar."+(data.team?.me.id??"guest"), sidebarOpen ? "collapsed" : "open");
   const workspaceCrumb = workspace === WORKSPACE_PERSONAL ? "شخصی" : workspace === WORKSPACE_BUSINESS ? "کار" : "همه";
   const WorkspaceRailIcon = workspace === WORKSPACE_PERSONAL ? User : workspace === WORKSPACE_BUSINESS ? Briefcase : Layers;
   const followupsNavLabel = workspace === WORKSPACE_PERSONAL ? "کارهای شخصی" : workspace === WORKSPACE_ALL ? "همه تسک‌ها" : "تسک‌ها";
@@ -263,7 +267,12 @@ export default function HomePage() {
   }
   const replyToClient = (body: string, month: string) => action("comment.reply", { companyId, month, body }, "پاسخ ثبت شد");
   const acc = useAccounting(data, data.companies, data.projects, msg => { void load(); setToast(msg); setError(""); }, setError);
-  const people = data.timeMeta.people;
+  const team = data.team;
+  const members = team?.people ?? [];
+  const allowed = (key:string,p?:number,c?:number|null) => !!team && permissionsFor(team,p,c??projectFor(p??null)?.companyId).includes(key);
+  const hasGrant = (permission:string) => !!team && (team.me.id===1 || team.grants.some(g=>team.roles.find(r=>r.id===g.roleId)?.permissions.includes(permission)));
+  const taskPermission = (task:SheetTask,key:string) => taskWorkspace(task)===WORKSPACE_PERSONAL || allowed(key,task.projectId??undefined,task.companyId);
+  const hasModule = (key:string) => !!team && (team.me.id===1 || team.grants.some(g=>team.roles.find(r=>r.id===g.roleId)?.permissions.some(p=>p.startsWith(key+"."))));
   const knownTags = data.timeMeta.tags;
   const projectActivities = useLazyList<ActivityItem>(section === "projects" && selected ? `/api/crm?scope=activities&projectId=${selected.id}` : null, "activities", data);
   const threadComments = useLazyList<FollowupComment>(modal === "followup" && editId !== null ? `/api/crm?scope=comments&followupId=${editId}` : null, "comments", data);
@@ -279,21 +288,25 @@ export default function HomePage() {
   const editContact = (c: Contact) => openModal("contact", { name: c.name, role: c.role, companyId: c.companyId ?? "", phone: c.phone, email: c.email, projectId: c.projectId ?? "" }, c.id);
   const editFollowup = (t: Followup) => {
     const rec = data.followupRecurrences?.find(r => r.templateFollowupId === t.id);
-    openModal("followup", { title: t.title, workspaceType: taskWorkspace(t), projectId: t.projectId ?? "", companyId: t.companyId ?? "", parentId: t.parentId ?? "", status: t.status, dueDate: t.dueDate, priority: t.priority, ownerSide: t.ownerSide, assignee: t.assignee, sharedWithClient: t.sharedWithClient ? 1 : 0, personalCategory: t.personalCategory ?? "", myDayOn: t.myDayOn ?? "", personalAmountRial: t.personalAmountRial ?? "", personalFinanceNote: t.personalFinanceNote ?? "", recurrenceFreq: rec?.freq ?? "", recurrenceInterval: rec?.interval ?? 1, recurrenceUntil: rec?.until ?? "" }, t.id);
+    openModal("followup", { title: t.title, workspaceType: taskWorkspace(t), projectId: t.projectId ?? "", companyId: t.companyId ?? "", parentId: t.parentId ?? "", status: t.status, dueDate: t.dueDate, priority: t.priority, ownerSide: t.ownerSide, assignee: t.assignee, ...(t.assigneeId?{assigneeId:t.assigneeId}:{}), sharedWithClient: t.sharedWithClient ? 1 : 0, personalCategory: t.personalCategory ?? "", myDayOn: t.myDayOn ?? "", personalAmountRial: t.personalAmountRial ?? "", personalFinanceNote: t.personalFinanceNote ?? "", recurrenceFreq: rec?.freq ?? "", recurrenceInterval: rec?.interval ?? 1, recurrenceUntil: rec?.until ?? "" }, t.id);
   };
-  const editTime = (e: TimeEntry) => openModal("time", { projectId: e.projectId, person: e.person, workDate: e.workDate, hours: String(Math.round((e.minutes / 60) * 100) / 100), description: e.description, tags: e.tags.join(",") }, e.id);
-  const newTime = (projectId?: number) => openModal("time", { projectId: projectId ?? "", person: (() => { try { return localStorage.getItem("lastPerson") || ""; } catch { return ""; } })(), workDate: todayISO(), hours: "", description: "", tags: "" });
+  const editTime = (e: TimeEntry) => openModal("time", { projectId: e.projectId, person: e.person, userId:e.userId??"",internalNote:e.internalNote??"", workDate: e.workDate, hours: String(Math.round((e.minutes / 60) * 100) / 100), description: e.description, tags: e.tags.join(",") }, e.id);
+  const newTime = (projectId?: number) => openModal("time", { projectId: projectId ?? "", person:team?.me.name??"",userId:team?.me.id??"", workDate: todayISO(), hours: "", description: "", tags: "" });
   function value(key: string) { return String(form[key] ?? ""); }
   function change(key: string, val: string | number) { setForm(prev => ({ ...prev, [key]: val })); }
 
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    if(taskReadOnly) {
+      if(taskStatusOnly) await action("followup.update",{id:editId,status:value("status")},"وضعیت به‌روز شد");
+      return;
+    }
     const verb = editId ? "update" : "create";
     const { companyId: pickedCompany, companyName, ...rest } = form;
     const payload = modal === "project" || modal === "contact"
       ? { ...rest, id: editId, ...(pickedCompany === "__new" ? { companyName } : { companyId: pickedCompany ?? "" }) }
       : { ...form, id: editId, ...(modal === "followup" ? { sharedWithClient: form.sharedWithClient === 1 || form.sharedWithClient === "1" } : {}), ...(modal === "company" ? { approvalNotRequired: form.approvalNotRequired === 1 || form.approvalNotRequired === "1" } : {}) };
-    if (modal === "time") { try { localStorage.setItem("lastPerson", value("person")); } catch {} await action(`time.${verb}`, payload, editId ? "ساعت ویرایش شد" : "ساعت ثبت شد"); }
+    if (modal === "time") { await action(`time.${verb}`, payload, editId ? "ساعت ویرایش شد" : "ساعت ثبت شد"); }
     if (modal === "clientUser") await action("clientUser.create", { companyId, email: form.email, name: form.name }, "کاربر کارفرما اضافه شد");
     if (modal === "company") await action(`company.${verb}`, payload, editId ? "شرکت ویرایش شد" : "شرکت جدید اضافه شد");
     if (modal === "project") await action(`project.${verb}`, payload, editId ? "پروژه ویرایش شد" : "پروژه جدید اضافه شد");
@@ -358,8 +371,9 @@ export default function HomePage() {
     { key: "hours" as Section, label: "ساعت‌ها", icon: Clock3 },
     { key: "accounting" as Section, label: "حساب‌ها", icon: Receipt },
     { key: "contacts" as Section, label: "مخاطبین", icon: UsersRound },
+    { key: "team" as Section, label:"کاربران و نقش‌ها", icon: UsersRound },
     { key: "mcp" as Section, label: "MCP", icon: PlugZap },
-  ];
+  ].filter(item=>item.key==="team"?team?.manage:item.key==="accounting"?hasModule("finance")||hasModule("contracts"):item.key==="hours"?hasModule("time"):["contacts","companies","projects"].includes(item.key)?hasModule(item.key):true);
 
   function ProjectCard({ project }: { project: Project }) {
     const pending = projectTasks(project.id).filter(t => !t.isDone).length;
@@ -406,7 +420,7 @@ export default function HomePage() {
   const lastComment = (taskId: number) => lastCommentBy.get(taskId);
   function TaskRow({ task, compact = false, hideProject = false }: { task: Followup; compact?: boolean; hideProject?: boolean }) {
     return <div className={`task-row ${compact ? "compact" : ""}`}>
-      <button type="button" className={`task-check ${task.isDone ? "checked" : ""}`} aria-label={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} data-tip={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} onClick={() => action("followup.toggle", { id: task.id, isDone: !task.isDone }, task.isDone ? "پیگیری باز شد" : "پیگیری انجام شد")}>{task.isDone && <Check size={12} strokeWidth={3} />}</button>
+      <button type="button" disabled={!taskPermission(task,"tasks.edit")&&!(task.assigneeId===team?.me.id&&taskPermission(task,"tasks.self"))} className={`task-check ${task.isDone ? "checked" : ""}`} aria-label={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} data-tip={task.isDone ? "باز کردن پیگیری" : "تکمیل پیگیری"} onClick={() => action("followup.toggle", { id: task.id, isDone: !task.isDone }, task.isDone ? "پیگیری باز شد" : "پیگیری انجام شد")}>{task.isDone && <Check size={12} strokeWidth={3} />}</button>
       <div className="task-info">
         <button type="button" className={`task-name ${task.isDone ? "struck" : ""}`} onClick={() => editFollowup(task)}>
           {(task.priority === "مهم" || task.priority === "فوری") && !task.isDone && <span className={`priority-badge ${task.priority === "فوری" ? "priority-urgent" : ""}`}>{task.priority}</span>}
@@ -440,6 +454,8 @@ export default function HomePage() {
     return WORKSPACE_BUSINESS;
   };
   const followupModalPersonal = followupFormWorkspace() === WORKSPACE_PERSONAL;
+  const taskReadOnly = !!detailTask && !taskPermission(detailTask,"tasks.edit");
+  const taskStatusOnly = taskReadOnly && detailTask?.assigneeId===team?.me.id && taskPermission(detailTask,"tasks.self");
   const Frame = taskDetail ? "dialog" : "div";
 
   return <div className={`app-shell ${sidebarOpen ? "" : "sidebar-collapsed"}`}>
@@ -474,8 +490,8 @@ export default function HomePage() {
       </nav>
       <div className="sidebar-bottom">
         <form className="profile" method="post" action="/api/auth/logout">
-          <div className="profile-avatar" aria-hidden="true">م</div>
-          <div className="profile-info"><strong>فضای کاری من</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div>
+          <div className="profile-avatar" aria-hidden="true">{data.team?.me.name.slice(0,1)}</div>
+          <div className="profile-info"><strong>{data.team?.me.name}</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div>
           <button type="submit" className="icon-button tiny" aria-label="خروج از سامانه" data-tip="خروج"><LogOut size={16} /></button>
         </form>
       </div>
@@ -513,6 +529,12 @@ export default function HomePage() {
         }} />
         <div className="topbar-left">
           <span className="today"><CalendarDays size={15} aria-hidden="true" /><span>{formatToday()}</span></span>
+          {team&&<TeamInbox key={team.me.id} onTask={async id=>{
+            const latest=await load();
+            const t=latest?.followups.find(t=>t.id===id);
+            if(!t)return false;
+            editFollowup(t); return true;
+          }}/>}
           <ThemeToggle />
         </div>
       </header>
@@ -548,9 +570,9 @@ export default function HomePage() {
               </div>
             </div>
             <div className="detail-actions">
-              <button type="button" className="button-soft" onClick={() => newTime(selected.id)}><Clock3 size={16} /> ثبت ساعت</button>
-              <button type="button" className="button-secondary" onClick={() => editProject(selected)}><Pencil size={15} /> ویرایش پروژه</button>
-              <button type="button" className="icon-button bordered danger-on-hover" aria-label="حذف پروژه" data-tip="حذف پروژه" onClick={() => void remove("project", selected.id, selected.name)}><Trash2 size={16} /></button>
+              {(allowed("time.self",selected.id) || allowed("time.edit",selected.id)) && <button type="button" className="button-soft" onClick={() => newTime(selected.id)}><Clock3 size={16} /> ثبت ساعت</button>}
+              {allowed("projects.edit",selected.id) && <button type="button" className="button-secondary" onClick={() => editProject(selected)}><Pencil size={15} /> ویرایش پروژه</button>}
+              {allowed("projects.delete",selected.id) && <button type="button" className="icon-button bordered danger-on-hover" aria-label="حذف پروژه" data-tip="حذف پروژه" onClick={() => void remove("project", selected.id, selected.name)}><Trash2 size={16} /></button>}
             </div>
           </div>
           <div className="detail-summary">
@@ -562,23 +584,23 @@ export default function HomePage() {
           <div className="detail-grid">
             <div className="detail-main-col">
               <section className="panel detail-panel">
-                <div className="panel-head"><div><h2>تاریخچه و گفتگوها</h2><p>جلسات، تصمیم‌ها و یادداشت‌های پروژه</p></div><button type="button" className="button-soft" onClick={() => openModal("activity", { projectId: selected.id, kind: "یادداشت" })}><Plus size={16} /> ثبت مورد جدید</button></div>
-                <div className="timeline">{projectActivities === null ? <div className="loading-state loading-compact"><Loader size={24} /></div> : projectActivities.length ? projectActivities.map(a => <div className="timeline-item" key={a.id}><div className={`timeline-icon timeline-${a.kind === "جلسه" ? "meeting" : a.kind === "گفتگو" ? "chat" : "note"}`} aria-hidden="true">{a.kind === "جلسه" ? <UsersRound size={16} /> : a.kind === "گفتگو" ? <MessageCircle size={16} /> : <FileText size={16} />}</div><div className="timeline-body"><div className="timeline-top"><strong>{a.title}</strong><span>{formatDate(a.createdAt)}</span></div><span className="activity-kind">{a.kind}</span>{a.content && <p>{a.content}</p>}</div><button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${a.title}`} data-tip="حذف" onClick={() => void remove("activity", a.id, a.title)}><Trash2 size={15} /></button></div>) : <EmptyState icon={MessageCircle} title="هنوز چیزی ثبت نشده" text="نتایج جلسات، گفتگوها و نکات مهم را اینجا ثبت کنید." />}</div>
+                <div className="panel-head"><div><h2>تاریخچه و گفتگوها</h2><p>جلسات، تصمیم‌ها و یادداشت‌های پروژه</p></div>{allowed("projects.edit",selected.id) && <button type="button" className="button-soft" onClick={() => openModal("activity", { projectId: selected.id, kind: "یادداشت" })}><Plus size={16} /> ثبت مورد جدید</button>}</div>
+                <div className="timeline">{projectActivities === null ? <div className="loading-state loading-compact"><Loader size={24} /></div> : projectActivities.length ? projectActivities.map(a => <div className="timeline-item" key={a.id}><div className={`timeline-icon timeline-${a.kind === "جلسه" ? "meeting" : a.kind === "گفتگو" ? "chat" : "note"}`} aria-hidden="true">{a.kind === "جلسه" ? <UsersRound size={16} /> : a.kind === "گفتگو" ? <MessageCircle size={16} /> : <FileText size={16} />}</div><div className="timeline-body"><div className="timeline-top"><strong>{a.title}</strong><span>{formatDate(a.createdAt)}</span></div><span className="activity-kind">{a.kind}</span>{a.content && <p>{a.content}</p>}</div>{allowed("projects.delete",selected.id) && <button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${a.title}`} data-tip="حذف" onClick={() => void remove("activity", a.id, a.title)}><Trash2 size={15} /></button>}</div>) : <EmptyState icon={MessageCircle} title="هنوز چیزی ثبت نشده" text="نتایج جلسات، گفتگوها و نکات مهم را اینجا ثبت کنید." />}</div>
               </section>
-              <ContractPanel project={selected} data={data} api={acc} />
+              {allowed("contracts.read",selected.id) && <ContractPanel project={selected} data={data} api={acc} />}
               {data.receivedItems.some(r => r.projectId === selected.id || r.companyId === selected.companyId) && <ReceivedPanel project={selected} data={data} api={acc} />}
               <section className="panel detail-panel">
-                <div className="panel-head"><div><h2>فایل‌ها و قراردادها</h2><p>همهٔ اسناد مرتبط با این پروژه</p></div><button type="button" className="button-soft" onClick={() => openModal("file", { category: "فایل" })}><Plus size={16} /> افزودن فایل</button></div>
-                <div className="file-list">{data.files.filter(f => f.projectId === selected.id).length ? data.files.filter(f => f.projectId === selected.id).map(f => <div className="file-row" key={f.id}><div className="file-icon" aria-hidden="true"><FileText size={19} /></div><div className="file-meta"><strong>{f.name}</strong><span>{f.category} · {formatDate(f.createdAt)}</span></div><div className="row-actions"><a className="icon-button tiny" href={`/api/files/${f.id}`} download={f.name} aria-label={`دانلود ${f.name}`} data-tip="دانلود"><Download size={16} /></a><button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${f.name}`} data-tip="حذف" onClick={() => void remove("file", f.id, f.name)}><Trash2 size={15} /></button></div></div>) : <EmptyState icon={Paperclip} title="فایلی وجود ندارد" text="قراردادها و فایل‌های پروژه را اینجا نگه دارید." />}</div>
+                <div className="panel-head"><div><h2>فایل‌ها و قراردادها</h2><p>همهٔ اسناد مرتبط با این پروژه</p></div>{allowed("files.create",selected.id) && <button type="button" className="button-soft" onClick={() => openModal("file", { category: "فایل" })}><Plus size={16} /> افزودن فایل</button>}</div>
+                <div className="file-list">{data.files.filter(f => f.projectId === selected.id).length ? data.files.filter(f => f.projectId === selected.id).map(f => <div className="file-row" key={f.id}><div className="file-icon" aria-hidden="true"><FileText size={19} /></div><div className="file-meta"><strong>{f.name}</strong><span>{f.category} · {formatDate(f.createdAt)}</span></div><div className="row-actions">{allowed('files.download', selected.id) && <a className="icon-button tiny" href={`/api/files/${f.id}`} download={f.name} aria-label={`دانلود ${f.name}`} data-tip="دانلود"><Download size={16} /></a>}{allowed("files.delete",selected.id) && <button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${f.name}`} data-tip="حذف" onClick={() => void remove("file", f.id, f.name)}><Trash2 size={15} /></button>}</div></div>) : <EmptyState icon={Paperclip} title="فایلی وجود ندارد" text="قراردادها و فایل‌های پروژه را اینجا نگه دارید." />}</div>
               </section>
             </div>
             <div className="detail-side-col">
               <section className="panel detail-panel">
-                <div className="panel-head"><div><h2>پیگیری‌ها</h2><p>کارهایی که باید انجام شوند</p></div><button type="button" className="icon-button bordered" aria-label="افزودن پیگیری" data-tip="افزودن پیگیری" onClick={() => openModal("followup", { projectId: selected.id })}><Plus size={18} /></button></div>
+                <div className="panel-head"><div><h2>پیگیری‌ها</h2><p>کارهایی که باید انجام شوند</p></div>{allowed("tasks.create",selected.id) && <button type="button" className="icon-button bordered" aria-label="افزودن پیگیری" data-tip="افزودن پیگیری" onClick={() => openModal("followup", { projectId: selected.id })}><Plus size={18} /></button>}</div>
                 <div className="side-task-list">{projectTasks(selected.id).length ? projectTasks(selected.id).map(t => <TaskRow key={t.id} task={t} compact hideProject />) : <EmptyState icon={CheckCircle2} title="پیگیری‌ای ثبت نشده" text="اولین پیگیری را اضافه کنید." />}</div>
               </section>
               <section className="panel detail-panel">
-                <div className="panel-head"><div><h2>مخاطبین پروژه</h2><p>افراد مرتبط با این پروژه</p></div><button type="button" className="icon-button bordered" aria-label="افزودن مخاطب" data-tip="افزودن مخاطب" onClick={() => openModal("contact", { projectId: selected.id, companyId: selected.companyId ?? "" })}><Plus size={18} /></button></div>
+                <div className="panel-head"><div><h2>مخاطبین پروژه</h2><p>افراد مرتبط با این پروژه</p></div>{allowed("contacts.create",selected.id) && <button type="button" className="icon-button bordered" aria-label="افزودن مخاطب" data-tip="افزودن مخاطب" onClick={() => openModal("contact", { projectId: selected.id, companyId: selected.companyId ?? "" })}><Plus size={18} /></button>}</div>
                 <div className="side-contacts">{data.contacts.filter(c => c.projectId === selected.id).length ? data.contacts.filter(c => c.projectId === selected.id).map(c => <div className="side-contact" key={c.id}><div className="contact-avatar">{initials(c.name)}</div><button type="button" data-tip="ویرایش مخاطب" onClick={() => editContact(c)}><strong>{c.name}</strong><span>{c.role || c.company}</span></button>{(c.phone || c.email) && <a className="icon-button tiny" href={safePhoneLink(c.phone) ?? safeEmailLink(c.email) ?? undefined} aria-label={c.phone ? `تماس با ${c.name}` : `ارسال ایمیل به ${c.name}`} data-tip={c.phone ? "تماس تلفنی" : "ارسال ایمیل"}>{c.phone ? <Phone size={15} /> : <Mail size={15} />}</a>}</div>) : <EmptyState icon={UsersRound} title="مخاطبی ثبت نشده" text="مخاطبین پروژه را اضافه کنید." />}</div>
               </section>
             </div>
@@ -612,7 +634,7 @@ export default function HomePage() {
           {routeSub === "reports" ? <CompanyReportsPage companyId={selectedCompany.id} onSend={() => setWeeklyFor(selectedCompany.id)} /> : <div className="detail-grid">
             <div className="detail-main-col">
               <section className="panel detail-panel">
-                <div className="panel-head"><div><h2>پروژه‌های این شرکت</h2><p>همهٔ همکاری‌ها با {selectedCompany.name}</p></div><button type="button" className="button-soft" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0, companyId: selectedCompany.id })}><Plus size={16} /> پروژهٔ جدید</button></div>
+                <div className="panel-head"><div><h2>پروژه‌های این شرکت</h2><p>همهٔ همکاری‌ها با {selectedCompany.name}</p></div>{allowed('projects.create',undefined,selectedCompany.id) && <button type="button" className="button-soft" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0, companyId: selectedCompany.id })}><Plus size={16} /> پروژهٔ جدید</button>}</div>
                 {companyProjects(selectedCompany.id).length ? <div className="projects-grid">{companyProjects(selectedCompany.id).map(p => <ProjectCard key={p.id} project={p} />)}</div> : <EmptyState icon={FolderKanban} title="پروژه‌ای ثبت نشده" text="اولین پروژهٔ این شرکت را بسازید." />}
               </section>
               <CompanyAccountPanel companyId={selectedCompany.id} data={data} api={acc} />
@@ -629,7 +651,7 @@ export default function HomePage() {
         </> : section === "companies" ? <>
           <div className="page-heading">
             <div><div className="eyebrow"><span className="eyebrow-line" aria-hidden="true" />مشتری‌ها</div><h1>شرکت‌ها</h1><p>هر شرکت با همهٔ پروژه‌ها، مخاطبین، گزارش‌ها و حساب‌هایش.</p></div>
-            <div className="heading-actions"><button type="button" className="button-primary" onClick={() => openModal("company")}><Plus size={18} /> شرکت جدید</button></div>
+            <div className="heading-actions">{allowed('companies.create') && <button type="button" className="button-primary" onClick={() => openModal("company")}><Plus size={18} /> شرکت جدید</button>}</div>
           </div>
           <div className="list-toolbar contacts-toolbar">
             <div className="list-count">{normQuery ? `نمایش ${digits(visibleCompanies.length)} از ${digits(data.companies.length)} شرکت` : `${digits(data.companies.length)} شرکت`}</div>
@@ -639,7 +661,7 @@ export default function HomePage() {
         </> : section === "projects" ? <>
           <div className="page-heading">
             <div><div className="eyebrow"><span className="eyebrow-line" aria-hidden="true" />مدیریت پروژه‌ها</div><h1>پروژه‌ها</h1><p>همهٔ پروژه‌ها و روند پیشرفت‌شان در یک نما.</p></div>
-            <div className="heading-actions"><button type="button" className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={18} /> پروژه جدید</button></div>
+            <div className="heading-actions">{hasGrant('projects.create') && <button type="button" className="button-primary" onClick={() => openModal("project", { status: "در حال انجام", color: colors[0], progress: 0 })}><Plus size={18} /> پروژه جدید</button>}</div>
           </div>
           <div className="list-toolbar">
             <div className="filter-tabs" role="tablist" aria-label="فیلتر وضعیت پروژه‌ها">
@@ -653,7 +675,7 @@ export default function HomePage() {
             <div className="search-box"><Search size={16} aria-hidden="true" /><input aria-label="جستجوی پروژه" placeholder="جستجوی پروژه یا کارفرما…" value={search} onChange={e => setSearch(e.target.value)} />{search && <button type="button" className="icon-button tiny" aria-label="پاک کردن جستجو" onClick={() => setSearch("")}><X size={14} /></button>}</div>
           </div>
           {visibleProjects.length ? <div className="projects-grid all-projects">{visibleProjects.map(p => <ProjectCard key={p.id} project={p} />)}</div> : <div className="panel"><EmptyState icon={FolderKanban} title="پروژه‌ای پیدا نشد" text="جستجو یا فیلتر را تغییر دهید، یا پروژه جدیدی بسازید." action={(normQuery || statusFilter !== "همه") ? <button type="button" className="button-soft empty-action" onClick={() => { setSearch(""); setStatusFilter("همه"); }}><RotateCcw size={14} /> پاک کردن فیلترها</button> : undefined} /></div>}
-        </> : section === "notes" ? <NotesSection notes={data.workspaceNotes} noteCategoryNames={noteCategoryNames} workspace={workspace} projects={data.projects} companies={data.companies} act={action} />
+        </> : section === "notes" ? <NotesSection team={team} reload={load} notes={data.workspaceNotes} noteCategoryNames={noteCategoryNames} workspace={workspace} projects={data.projects} companies={data.companies} act={action} />
         : section === "followups" ? <>
           <div className="page-heading task-page-heading">
             <div>
@@ -674,19 +696,20 @@ export default function HomePage() {
               {workspace === WORKSPACE_ALL && (
                 <button type="button" className="button-secondary" onClick={() => openModal("followup", { workspaceType: WORKSPACE_PERSONAL })}><Plus size={16} /> کار شخصی</button>
               )}
-              <button type="button" className="button-primary" onClick={() => openModal("followup", { workspaceType: workspace === WORKSPACE_PERSONAL ? WORKSPACE_PERSONAL : WORKSPACE_BUSINESS })}>
+              {(workspace===WORKSPACE_PERSONAL || hasGrant('tasks.create')) && <button type="button" className="button-primary" onClick={() => openModal("followup", { workspaceType: workspace === WORKSPACE_PERSONAL ? WORKSPACE_PERSONAL : WORKSPACE_BUSINESS })}>
                 <Plus size={18} /> {workspace === WORKSPACE_PERSONAL ? "کار شخصی جدید" : "تسک جدید"}
-              </button>
+              </button>}
             </div>
           </div>
-          <TaskSheet mode={workspace === WORKSPACE_PERSONAL ? "personal" : workspace === WORKSPACE_ALL ? "all" : "business"} tasks={workspace === WORKSPACE_PERSONAL ? personalFollowups : workspace === WORKSPACE_ALL ? allFollowups : businessFollowups} projects={data.projects} companies={data.companies} comments={data.followupComments} personalCategoryNames={personalCategoryNames} act={action} onEdit={editFollowup} onRemove={t => void remove("followup", t.id, t.title)} onOpenProject={viewProject} />
+          <TaskSheet can={taskPermission} quickAdd={allowed("tasks.create")} members={members} userId={team?.me.id} mode={workspace === WORKSPACE_PERSONAL ? "personal" : workspace === WORKSPACE_ALL ? "all" : "business"} tasks={workspace === WORKSPACE_PERSONAL ? personalFollowups : workspace === WORKSPACE_ALL ? allFollowups : businessFollowups} projects={data.projects} companies={data.companies} comments={data.followupComments} personalCategoryNames={personalCategoryNames} act={action} onEdit={editFollowup} onRemove={t => void remove("followup", t.id, t.title)} onOpenProject={viewProject} />
         </> : section === "accounting" ? <AccountingSection data={data} companies={data.companies} api={acc} />
         : section === "hours" ? <HoursSection entries={data.timeEntries} months={data.timeMeta.months} people={data.timeMeta.people} tags={data.timeMeta.tags} refreshKey={data} companies={data.companies} onAdd={() => newTime()} onEdit={editTime} onDelete={e => void remove("timeEntry", e.id, `${e.person} · ${formatDate(e.workDate)}`)} />
+        : section === "team" && team ? <TeamPanel team={team} projects={data.projects} companies={data.companies} reload={load}/>
         : section === "mcp" ? <McpSection onCopied={setToast} />
         : <>
           <div className="page-heading">
             <div><div className="eyebrow"><span className="eyebrow-line" aria-hidden="true" />ارتباطات شما</div><h1>مخاطبین</h1><p>افراد مهم هر شرکت و پروژه را همیشه در دسترس داشته باشید.</p></div>
-            <div className="heading-actions"><button type="button" className="button-primary" onClick={() => openModal("contact")}><Plus size={18} /> مخاطب جدید</button></div>
+            <div className="heading-actions">{hasGrant('contacts.create') && <button type="button" className="button-primary" onClick={() => openModal("contact")}><Plus size={18} /> مخاطب جدید</button>}</div>
           </div>
           <div className="list-toolbar contacts-toolbar">
             <div className="list-count">{normQuery ? `نمایش ${digits(visibleContacts.length)} از ${digits(data.contacts.length)} مخاطب` : `${digits(data.contacts.length)} مخاطب در فضای کاری`}</div>
@@ -721,7 +744,7 @@ export default function HomePage() {
       <WorkspaceMigrationModal
         candidates={migrationCandidates}
         act={action}
-        onClose={() => { writePref("rava.personalMigrationDismissed", "1"); setMigrationManual(false); }}
+        onClose={() => { writePref("rava.personalMigrationDismissed."+(data.team?.me.id??"guest"), "1"); setMigrationManual(false); }}
         onDone={() => { setToast("تسک‌ها به فضای شخصی منتقل شدند"); void load(); }}
       />
     )}
@@ -846,8 +869,9 @@ export default function HomePage() {
                 </>}
                 {modal === "time" && <>
                   <label className="field"><span>پروژه <b>*</b></span><Select required searchable value={value("projectId")} onChange={v => change("projectId", v)} placeholder="انتخاب پروژه" options={data.projects.map(p => ({ value: String(p.id), label: `${p.name}${p.client && p.client !== "بدون کارفرما" ? ` — ${p.client}` : ""}` }))} /></label>
-                  <div className="form-row"><label className="field"><span>نفر <b>*</b></span><ComboInput required placeholder="مثلاً امید" value={value("person")} onChange={v => change("person", v)} suggestions={people} /></label><label className="field"><span>مدت (ساعت، مضرب ۰.۵) <b>*</b></span><input required inputMode="decimal" dir="ltr" placeholder="1 یا 1.5" value={value("hours")} onChange={e => change("hours", e.target.value)} /></label></div>
+                  <div className="form-row"><label className="field"><span>نفر <b>*</b></span><Select required value={value("userId")} onChange={v=>{change("userId",v);change("person",members.find(p=>p.id===Number(v))?.name??value("person"));}} options={[...(!value("userId")&&editId?[{value:"",label:value("person")+" (سابقه قبلی)"}]:[]),...members.filter(p=>p.id===team?.me.id||allowed("time.edit",Number(value("projectId")))).map(p=>({value:String(p.id),label:p.name}))]} /></label><label className="field"><span>مدت (ساعت، مضرب ۰.۵) <b>*</b></span><input required inputMode="decimal" dir="ltr" placeholder="1 یا 1.5" value={value("hours")} onChange={e => change("hours", e.target.value)} /></label></div>
                   <div className="field"><span>تاریخ</span><JalaliDateInput value={value("workDate")} onChange={v => change("workDate", v)} withShortcuts /></div>
+                  <label className="field"><span>یادداشت داخلی کارکرد</span><textarea rows={2} placeholder="فقط برای اعضای مجاز" value={value("internalNote")} onChange={e=>change("internalNote",e.target.value)}/></label>
                   <label className="field"><span>شرح کار (کارفرما می‌بیند)</span><textarea rows={3} placeholder="چه کاری انجام شد؟" value={value("description")} onChange={e => change("description", e.target.value)} /></label>
                   <div className="field"><span>برچسب (کارفرما می‌بیند)</span><TagInput value={value("tags").split(",").filter(Boolean)} onChange={tags => change("tags", tags.join(","))} suggestions={knownTags} /></div>
                 </>}
@@ -873,7 +897,15 @@ export default function HomePage() {
                   <label className="weekly-check"><input type="checkbox" checked={value("approvalNotRequired") === "1"} onChange={e => change("approvalNotRequired", e.target.checked ? 1 : 0)} />این مشتری نیاز به تأیید ساعت‌ها ندارد</label>
                   <label className="field"><span>یادداشت</span><textarea rows={3} placeholder="هر نکته‌ای دربارهٔ این مشتری" value={value("notes")} onChange={e => change("notes", e.target.value)} /></label>
                 </>}
-                {modal === "followup" && <>
+                {modal==="followup"&&taskReadOnly&&detailTask&&<>
+                  <div className="team-summary">
+                    <p>{detailTask.title}</p>
+                    <p>مسئول · {detailTask.assignee||"بدون مسئول"}</p>
+                    <p>موعد · {detailTask.dueDate?formatDate(detailTask.dueDate):"تعیین نشده"}</p>
+                  </div>
+                  {taskStatusOnly?<label className="field">وضعیت<Select value={value("status")} onChange={v=>change("status",v)} options={strOptions([...TASK_STATUSES])}/></label>:<p>{detailTask.status} · فقط خواندن</p>}
+                </>}
+                {modal === "followup" && !taskReadOnly && <>
                   <label className="field"><span>عنوان {followupModalPersonal ? "کار" : "تسک"} <b>*</b></span><input required placeholder={followupModalPersonal ? "مثلاً تمدید بیمه" : "مثلاً ارسال پیشنهاد نهایی"} value={value("title")} onChange={e => change("title", e.target.value)} /></label>
                   {!followupModalPersonal && (
                     <div className="form-row">
@@ -915,19 +947,19 @@ export default function HomePage() {
                   </div>
                   {!followupModalPersonal && <>
                     <div className="form-row">
-                      <label className="field"><span>برعهدهٔ</span><Select value={value("ownerSide") || "team"} onChange={v => change("ownerSide", v)} options={[{ value: "team", label: "تیم ما" }, { value: "client", label: "کارفرما" }]} /></label>
-                      <label className="field"><span>نام مسئول</span><input placeholder="مثلاً مهدی یا شیوا" value={value("assignee")} onChange={e => change("assignee", e.target.value)} /></label>
+                      <label className="field"><span>برعهدهٔ</span><Select value={value("ownerSide") || "team"} onChange={v => {change("ownerSide", v);change("assignee","");change("assigneeId","");}} options={[{ value: "team", label: "تیم ما" }, { value: "client", label: "کارفرما" }]} /></label>
+                      <label className="field"><span>نام مسئول</span>{value("ownerSide")==="client"?<input value={value("assignee")} onChange={e=>change("assignee",e.target.value)}/>:<Select searchable value={value("assigneeId")} onChange={v=>change("assigneeId",v)} options={[{value:"",label:!value("assigneeId")&&value("assignee")?value("assignee"):"بدون مسئول"},...members.map(m=>({value:String(m.id),label:m.name}))]}/>}</label>
                     </div>
-                    <label className="weekly-check"><input type="checkbox" checked={value("sharedWithClient") === "1"} onChange={e => change("sharedWithClient", e.target.checked ? 1 : 0)} />نمایش به کارفرما (در پورتال و ایمیل هفتگی دیده می‌شود)</label>
+                    <label className="weekly-check"><input type="checkbox" disabled={!allowed("tasks.share",Number(value("projectId"))||undefined,Number(value("companyId"))||undefined)} checked={value("sharedWithClient") === "1"} onChange={e => change("sharedWithClient", e.target.checked ? 1 : 0)} />نمایش به کارفرما (در پورتال و ایمیل هفتگی دیده می‌شود)</label>
                   </>}
                 </>}
                 <div className="modal-actions">
                   <button type="button" className="button-secondary" disabled={busy} onClick={() => setModal(null)}>انصراف</button>
-                  <button type="submit" disabled={busy} className="button-primary">{busy ? "در حال ذخیره…" : editId ? "ذخیرهٔ تغییرات" : "ثبت اطلاعات"} <ArrowLeft size={16} /></button>
+                  {(!taskReadOnly||taskStatusOnly)&&<button type="submit" disabled={busy} className="button-primary">{busy ? "در حال ذخیره…" : editId ? "ذخیرهٔ تغییرات" : "ثبت اطلاعات"} <ArrowLeft size={16} /></button>}
                 </div>
               </form>
             )}
-            {taskDetail && <TaskConversation key={editId} comments={threadComments ?? data.followupComments.filter(comment => comment.followupId === editId)} busy={busy} onSend={addFollowupComment} onRemove={removeFollowupComment} />}
+            {taskDetail && detailTask && <TaskConversation members={members} userId={team?.me.id} personal={taskWorkspace(detailTask)===WORKSPACE_PERSONAL} edit={!taskReadOnly} comment={taskPermission(detailTask,"tasks.comment")} key={editId} comments={threadComments ?? data.followupComments.filter(comment => comment.followupId === editId)} busy={busy} onSend={addFollowupComment} onRemove={removeFollowupComment} />}
           </div>
         </div>
       </Frame>

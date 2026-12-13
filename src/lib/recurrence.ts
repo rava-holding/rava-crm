@@ -1,5 +1,5 @@
 import { and, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
-import { db } from "@/db";
+import { actor, db, taskInput } from "@/db";
 import { followups, followupRecurrence } from "@/db/schema";
 import { dateToISO, toDate, toJalaliISO, todayISO } from "@/lib/dates";
 import { isPersonalWorkspace } from "@/lib/workspace";
@@ -128,6 +128,7 @@ async function expand() {
           priority: template.priority,
           ownerSide: template.ownerSide,
           assignee: template.assignee,
+          createdBy: template.createdBy, assigneeId: template.assigneeId, assignedBy: template.assignedBy,
           sharedWithClient: false,
           dueDate,
           recurrenceRuleId: rule.id,
@@ -137,7 +138,7 @@ async function expand() {
         });
       }
     }
-    for (let i = 0; i < values.length; i += 500) await tx.insert(followups).values(values.slice(i, i + 500));
+    for (let i = 0; i < values.length; i += 500) await tx.insert(actor() ? taskInput : followups).values(values.slice(i, i + 500));
 
     // Advance the cursor. When the scan reached today with no (more) matches we still move it to today, otherwise a rule with
     // no occurrence in the window would be re-scanned from its anchor on every single request.
@@ -153,6 +154,7 @@ let inflight: Promise<number> | null = null;
 
 /** Materializes due recurring tasks. Concurrent callers in one process share a single run (no duplicate inserts, no stampede). */
 export function expandRecurringFollowups() {
+  if(actor()) return expand();
   inflight ??= expand().finally(() => { inflight = null; });
   return inflight;
 }

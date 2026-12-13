@@ -1,6 +1,6 @@
 import { createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 import { lt } from "drizzle-orm";
-import { db } from "@/db";
+import { actor, db } from "@/db";
 import { mcpConfirmUsed } from "@/db/schema";
 
 /**
@@ -13,7 +13,7 @@ const TTL_MS = 10 * 60_000;
 function key() {
   const secret = process.env.MCP_TOKEN || "";
   if (secret.length < 24) throw new Error("MCP_TOKEN is not configured");
-  return Buffer.from(hkdfSync("sha256", secret, "rava-crm", "mcp-confirm", 32));
+  return Buffer.from(hkdfSync("sha256", secret, "rava-crm", "mcp-confirm:"+(actor()?.id??1), 32));
 }
 
 const stable = (v: unknown): string =>

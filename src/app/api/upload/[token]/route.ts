@@ -1,3 +1,4 @@
+import { asStaff, denied } from "@/db";
 import { consumeUploadToken, verifyUploadToken } from "@/lib/auth";
 import { createFile, CrmError, MAX_FILE_DATA_URL } from "@/lib/crm";
 import { fileDigest, guessMime } from "@/lib/file-content";
@@ -22,9 +23,10 @@ export async function POST(request: Request, { params }: { params: Promise<{ tok
     const dataUrl = `data:${mime};base64,${Buffer.from(await file.arrayBuffer()).toString("base64")}`;
     const link = await consumeUploadToken(token);
     if (!link) return json({ error: "این لینک قبلاً مصرف شده یا منقضی شده است." }, 401);
-    const saved = await createFile({ projectId: link.projectId, name, mime, dataUrl, category: link.category });
+    const saved = await asStaff({id:link.userId,source:"upload"},()=>createFile({ projectId: link.projectId, name, mime, dataUrl, category: link.category }));
     return json({ ...saved, ...fileDigest(dataUrl) }, 201);
   } catch (error) {
+    if(denied(error)) return json({error:"دسترسی ندارید."},403);
     const invalid = requestError(error);
     if (invalid) return invalid;
     if (error instanceof CrmError) return json({ error: error.message }, 400);

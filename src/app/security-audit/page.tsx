@@ -1,3 +1,4 @@
+import Link from "next/link";
 import type { Metadata } from "next";
 import type { CSSProperties } from "react";
 import { BRAND, C } from "@/lib/brand";
@@ -197,9 +198,9 @@ export default function SecurityAuditPage() {
             <a style={button("primary")} href="/security/rava-crm-security-fixes.patch" download>
               ⬇️ rava-crm-security-fixes.patch
             </a>
-            <a style={button("ghost")} href="/">
+            <Link style={button("ghost")} href="/">
               بازگشت به CRM
-            </a>
+            </Link>
           </div>
           <p style={{ margin: "12px 0 0", fontSize: 12, color: C["text-muted"], lineHeight: 1.9 }}>
             پچ با <code style={{ direction: "ltr" }}>git am</code> یا{" "}

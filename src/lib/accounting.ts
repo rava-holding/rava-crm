@@ -1,5 +1,5 @@
 import { safeExternalUrl } from "@/lib/url";
-import { db } from "@/db";
+import { actor, db, demand, projectInput } from "@/db";
 import { companies, invoiceDeductions, invoiceLines, invoices, paymentMilestones, payments, projects, receivedItems, sellerProfile, type InvoiceParty } from "@/db/schema";
 import { and, asc, desc, eq, inArray, isNull, like } from "drizzle-orm";
 import { CrmError, date, has, number, one, oneOf, text, type Input } from "@/lib/crm";
@@ -63,7 +63,9 @@ export async function setProjectContract(projectId: number, input: Input) {
   const contractTitle = has(input, "contractTitle") ? text(input.contractTitle) : project.contractTitle;
 
   return db.transaction(async tx => {
-    await tx.update(projects).set({ contractAmount, contractTitle }).where(eq(projects.id, projectId));
+    await demand("contracts.edit",projectId);
+    const writable = actor()?projectInput:projects;
+    await tx.update(writable).set({contractAmount,contractTitle}).where(eq(writable.id,projectId));
     if (!Array.isArray(input.milestones)) return getContract(projectId, tx);
 
     const list = (input.milestones as Input[]).map((m, i) => {

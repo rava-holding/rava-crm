@@ -1662,3 +1662,36 @@ h3.money-subhead { margin: 16px 0 8px; font-weight: 800; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+/* Team directory, grant editor and personal inbox */
+.team-stack { display:grid; gap:18px; min-width:0 }
+.team-stack.panel,.team-list { padding:clamp(14px,2.4vw,25px) }
+.team-list h2,.team-buttons,.team-row,.team-grant,.team-summary p,.team-checks label { display:flex; align-items:center; gap:10px; flex-wrap:wrap }
+.team-row { justify-content:space-between; padding:16px 0; border-top:1px solid var(--border-soft) }
+.team-list h2 { font-size:17px; margin-bottom:16px }
+.team-list .team-row>:first-child { flex:1; min-width:155px }
+.team-row p,.team-event small,.team-inbox p { color:var(--muted); font-size:12px; line-height:2; max-width:64ch; overflow-wrap:anywhere; text-align:right }
+.team-buttons { gap:8px }
+.team-tabs { margin-block:16px }
+.team-checks { display:grid; grid-template-columns:repeat(auto-fit,minmax(188px,1fr)); gap:8px }
+.team-checks label { padding:10px; background:var(--surface-2); border-radius:9px; cursor:pointer; font-size:13px }
+.team-checks input { inline-size:16px; block-size:16px; accent-color:var(--primary-solid) }
+.team-summary,.team-tag { background:var(--primary-soft); color:var(--primary); padding:14px; border-radius:12px; font-size:13px; line-height:2 }
+.team-summary details { margin:9px 0; color:var(--text-2) }
+.team-stack summary { cursor:pointer; font-weight:600 }
+.team-tag { border-radius:100px; padding:2px 12px; font-size:12px }
+.team-grant { align-items:end }
+.team-grant .field { flex:1; min-width:min(100%,180px) }
+.team-note { white-space:pre-wrap; overflow-wrap:anywhere }
+.team-bell { position:relative }
+.team-bell b { position:absolute; inset:-5px auto auto -6px; min-width:18px; border-radius:12px; background:var(--primary-solid); color:var(--on-primary); font-size:11px; line-height:18px }
+.team-inbox { position:absolute; top:calc(100% + 12px); left:0; width:min(390px,90vw); max-height:72dvh; padding:12px; overflow:auto; box-shadow:var(--shadow-hover); z-index:90 }
+.team-inbox .team-row { flex-wrap:nowrap; padding:10px; gap:6px; border-radius:9px }
+.team-inbox .team-buttons { margin-block:8px }
+.team-new { background:var(--primary-soft) }
+.team-event { display:grid; gap:3px; flex:1; min-width:0; text-align:right; font-size:13px; overflow-wrap:anywhere }
+@media (max-width:680px) {
+  .team-inbox { position:fixed; top:66px; left:4vw; width:92vw }
+  .team-list .team-buttons { width:100% }
+  .team-grant .field { flex-basis:100% }
+}
