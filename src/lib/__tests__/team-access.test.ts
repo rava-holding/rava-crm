@@ -1,3 +1,9 @@
+import { authForm, FORM_COOKIE, signForm } from "@/lib/auth-form";
+import { sendStaffPasswordReset, staffLinkValid } from "@/lib/team-auth";
+import { POST as forgot } from "@/app/api/auth/forgot/route";
+import { POST as reset } from "@/app/api/auth/reset/route";
+import { POST as login } from "@/app/api/auth/login/route";
+
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { eq, sql } from "drizzle-orm";
@@ -338,4 +344,67 @@ it("does not bypass delete blockers when a private note or an approved period is
   await db.insert(reportApprovals).values({ companyId: company, month: currentMonth(), approvedMinutes: 60 });
   await expect(as(worker, () => deleteNow("timeEntry", entry.id, "owner-web"))).rejects.toThrow("حذف رکورد کارکرد");
   expect(await as(1, () => portal.listTimeEntries())).toHaveLength(1);
+});
+
+const nonce = "n".repeat(43);
+function postForm(action: "forgot" | "reset" | "login", fields: Record<string,string>, headers = {}) {
+  return new NextRequest("https://crm.example.test/api/auth/" + action, {
+    method: "POST", headers: { cookie: FORM_COOKIE + "=" + nonce, ...headers },
+    body: new URLSearchParams({ csrf: signForm(action, nonce), ...fields }),
+  });
+}
+it.each(["https://crm.example.test", "null", ""])("checks signed forms with origin %s", async origin => {
+  const request = postForm("reset", {}, { ...(origin ? {origin} : {}), "sec-fetch-site":"cross-site" });
+  expect(await authForm(request, "reset")).toBeInstanceOf(FormData);
+});
+it("rejects foreign origins, wrong cookie, missing, expired, wrong-action and forged signatures", async () => {
+  for (const request of [
+    postForm("forgot", {}, {origin:"https://other.example.test"}),
+    postForm("forgot", {}, {cookie:""}),
+    postForm("forgot", {csrf:""}),
+    postForm("forgot", {csrf:signForm("forgot",nonce,Date.now()-1)}),
+    postForm("forgot", {csrf:signForm("login",nonce)}),
+    postForm("forgot", {csrf:signForm("forgot","a".repeat(43))}),
+  ]) expect((await forgot(request)).status).toBe(403);
+});
+it("keeps an invitation on mail failure, rotates on success, then permits exactly one activation and login", async () => {
+  vi.spyOn(mail,"mailConfigured").mockReturnValue(true);
+  const send = vi.spyOn(mail,"sendMail").mockResolvedValue(undefined);
+  const email = "invite-flow@example.test";
+  await db.insert(staff).values({email,name:"Invite",status:"invited"});
+  const link = () => String(send.mock.calls.at(-1)![0].text).match(/staff-[\w-]{43}/)![0];
+  await forgot(postForm("forgot",{email}));
+  const firstLink = link();
+  expect(send.mock.calls[0][0].text).toContain("۲۴");
+  send.mockRejectedValueOnce(new Error("mail offline"));
+  await forgot(postForm("forgot",{email}));
+  expect(await staffLinkValid(firstLink)).toBe(true);
+  await forgot(postForm("forgot",{email}));
+  expect(await staffLinkValid(firstLink)).toBe(false);
+  const token = link(), password = "test-password-1234";
+  const results = await Promise.all([1,2].map(()=>reset(postForm("reset",{token,password,confirm:password}))));
+  expect(results.filter(r=>r.headers.get("location")?.endsWith("reset=ok"))).toHaveLength(1);
+  expect((await login(postForm("login",{email,password}))).headers.get("set-cookie")).toContain(SESSION_COOKIE);
+  await sendStaffPasswordReset(email);
+  expect(send.mock.calls.at(-1)![0].text).toContain("۳۰");
+  await db.update(staff).set({resetUntil:new Date(0)}).where(eq(staff.email,email));
+  expect(await staffLinkValid(link())).toBe(false);
+  await db.update(staff).set({status:"disabled"}).where(eq(staff.email,email));
+  await sendStaffPasswordReset(email);
+  await sendStaffPasswordReset("missing@example.test");
+  expect(send).toHaveBeenCalledTimes(4);
+});
+it("does not issue overlapping links or replace a consumed link during delivery", async () => {
+  vi.spyOn(mail,"mailConfigured").mockReturnValue(true);
+  const send = vi.spyOn(mail,"sendMail").mockResolvedValue(undefined);
+  const email = "worker@example.test";
+  await sendStaffPasswordReset(email);
+  const old = String(send.mock.calls[0][0].text).match(/staff-[\w-]{43}/)![0];
+  send.mockImplementationOnce(async () => {
+    await expect(sendStaffPasswordReset(email)).rejects.toThrow("در حال ارسال");
+    await setStaffPassword(old,"valid-password-test");
+  });
+  await expect(sendStaffPasswordReset(email)).rejects.toThrow("وضعیت حساب");
+  expect(send).toHaveBeenCalledTimes(2);
+  expect(await staffLinkValid(String(send.mock.calls[1][0].text).match(/staff-[\w-]{43}/)![0])).toBe(false);
 });
