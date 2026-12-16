@@ -395,11 +395,47 @@ async function receivedValues(input: Input, partial: boolean, existing?: typeof 
 export async function addReceivedItem(input: Input) {
   return one(db.insert(receivedItems).values(await receivedValues(input, false) as typeof receivedItems.$inferInsert).returning(), "ثبت ممکن نشد.");
 }
+type Receipt = typeof receivedItems.$inferSelect;
+function receiptTotals(item: Receipt) {
+  const status = item.statusHistory.at(-1)?.status ?? "received";
+  const originalTotal = item.quantity * item.unitPrice;
+  return { ...item, status, originalTotal, total: status === "received" ? originalTotal : 0 };
+}
+
+// Compare financial fields and history to avoid overwriting a concurrent edit or transition.
+function unchangedReceipt(item: Receipt) {
+  return and(eq(receivedItems.id, item.id), isNull(receivedItems.deletedAt),
+    eq(receivedItems.statusHistory, item.statusHistory), eq(receivedItems.quantity, item.quantity),
+    eq(receivedItems.unitPrice, item.unitPrice), eq(receivedItems.receivedOn, item.receivedOn));
+}
+
+export async function changeReceivedStatus(id: number, input: Input) {
+  const { status } = input;
+  if (status !== "received" && status !== "returned" && status !== "void") throw new CrmError("وضعیت نامعتبر است.");
+  const reason = text(input.reason);
+  if (!reason || reason.length > 500) throw new CrmError("دلیل تغییر را در حداکثر ۵۰۰ حرف بنویسید.");
+  const item = await one(db.select().from(receivedItems).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))), "مورد پیدا نشد.");
+  const last = item.statusHistory.at(-1);
+  if ((receiptTotals(item).status === "received") === (status === "received"))
+    throw new CrmError("این تغییر وضعیت مجاز نیست. وضعیت فعلی را بررسی کنید.");
+  const changedOn = date(input.changedOn) || todayISO();
+  if (changedOn < (last?.changedOn ?? item.receivedOn) || changedOn > todayISO())
+    throw new CrmError("تاریخ باید از زمان آخرین تغییر یا دریافت تا امروز باشد.");
+  const event = { status, reason, changedOn, actorId: actor()?.id ?? null,
+    recordedAt: new Date().toISOString(), originalTotal: receiptTotals(item).originalTotal } as const;
+  const updated = await one(db.update(receivedItems).set({ statusHistory: [...item.statusHistory, event] })
+    .where(unchangedReceipt(item)).returning(), "ردیف تغییر کرده است. دوباره بررسی کنید.");
+  return receiptTotals(updated);
+}
+
 export async function updateReceivedItem(id: number, input: Input) {
   const before = await one(db.select().from(receivedItems).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))), "مورد پیدا نشد.");
+  if (receiptTotals(before).status !== "received") throw new CrmError("برای ویرایش ابتدا دریافتی را بازگردانید.");
   const values = await receivedValues(input, true, before);
+  if (values.receivedOn && values.receivedOn > (before.statusHistory[0]?.changedOn ?? values.receivedOn))
+    throw new CrmError("تاریخ دریافت بعد از اولین تغییر وضعیت است.");
   if (!Object.keys(values).length) return before;
-  return one(db.update(receivedItems).set(values).where(and(eq(receivedItems.id, id), isNull(receivedItems.deletedAt))).returning(), "مورد پیدا نشد.");
+  return one(db.update(receivedItems).set(values).where(unchangedReceipt(before)).returning(), "مورد پیدا نشد.");
 }
 export async function listReceivedItems(filter: { companyId?: number; projectId?: number } = {}) {
   const c = [isNull(receivedItems.deletedAt)];
@@ -409,7 +445,7 @@ export async function listReceivedItems(filter: { companyId?: number; projectId?
     .innerJoin(companies, eq(receivedItems.companyId, companies.id)).leftJoin(projects, eq(receivedItems.projectId, projects.id))
     .where(and(...c))
     .orderBy(desc(receivedItems.receivedOn), desc(receivedItems.id));
-  return rows.map(r => ({ ...r.item, total: r.item.quantity * r.item.unitPrice, companyName: r.companyName, projectName: r.projectName ?? "" }));
+  return rows.map(r => ({ ...receiptTotals(r.item), companyName: r.companyName, projectName: r.projectName ?? "" }));
 }
 
 /* ---------- balances ---------- */
@@ -443,7 +479,7 @@ export async function balances(companyId?: number, preloaded: { invoices?: Invoi
     const total = row(null, cp.some(p => p.contractAmount !== null) ? sum(cp.map(p => p.contractAmount ?? 0)) : null, ci, cpay);
     const receivedInKind = sum(receivedRows.filter(r => r.companyId === c.id).map(r => r.total));
     return { companyId: c.id, companyName: c.name, ...total, receivedInKind, projects: projectsOut, drafts: invoiceRows.filter(i => i.companyId === c.id && i.status === DRAFT).length };
-  }).filter(b => b.contractAmount !== null || b.invoiced || b.received || b.receivedInKind || b.drafts);
+  }).filter(b => b.contractAmount !== null || b.invoiced || b.received || receivedRows.some(r => r.companyId === b.companyId) || b.drafts);
 }
 
 /* ---------- everything for the web app ---------- */

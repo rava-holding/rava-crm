@@ -457,3 +457,28 @@ describe("MCP-10 & MCP-12: new tools, Persian search normalization, resources, p
     expect(preview.text).not.toContain("byTagAll");
   });
 });
+
+it("retains barter history and counts only active rows in balances", async () => {
+  const item = await callTool("record_received_item", {
+    companyId, projectId, title: "کالا", quantity: 2, unitPrice: 1000, receivedOn: "1400-01-01",
+  });
+  const itemId = item.json.id;
+  const change = (status: string, changedOn = "1400-01-02") =>
+    callTool("change_received_status", { itemId, status, changedOn, reason: "آزمایش" });
+  const balance = async () => (await callTool("get_balances", { companyId })).json[0].receivedInKind;
+  expect(await balance()).toBe(2000);
+  expect((await change("returned", "1399-01-01")).isError).toBe(true);
+  expect((await change("returned")).json).toMatchObject({ status: "returned", originalTotal: 2000, total: 0 });
+  expect(await balance()).toBe(0);
+  expect((await change("returned")).isError).toBe(true);
+  expect((await callTool("update_received_item", { itemId, unitPrice: 1 })).isError).toBe(true);
+  expect((await change("received")).json.total).toBe(2000);
+  expect(await balance()).toBe(2000);
+  expect((await change("void")).json.total).toBe(0);
+  const rows = (await callTool("list_received_items", { projectId })).json;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ id: itemId, total: 0, originalTotal: 2000, statusHistory: [
+    { status: "returned", changedOnJalali: "1400-01-02" }, { status: "received" }, { status: "void" },
+  ] });
+  expect(await balance()).toBe(0);
+});

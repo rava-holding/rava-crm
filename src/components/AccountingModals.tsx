@@ -7,7 +7,7 @@ import { useConfirm } from "@/components/ConfirmDialog";
 import { Select } from "@/components/Select";
 import { JalaliDateInput } from "@/components/JalaliDateInput";
 import { MoneyInput } from "@/components/MoneyInput";
-import { crmAction, STATUS_CHIP, type Invoice, type InvoiceDeduction, type InvoiceLine, type Milestone, type Payment, type ReceivedItem, type Ref, type Seller } from "@/components/accounting-types";
+import { receiptLabels, crmAction, STATUS_CHIP, type Invoice, type InvoiceDeduction, type InvoiceLine, type Milestone, type Payment, type ReceivedItem, type Ref, type Seller } from "@/components/accounting-types";
 import { INVOICE_KINDS, PAYMENT_METHODS, RECEIVED_KINDS, SELLER_KINDS } from "@/lib/constants";
 import { digits, formatDate, todayISO } from "@/lib/dates";
 import { formatRial, formatToman, invoiceTotals } from "@/lib/money";
@@ -321,5 +321,43 @@ export function PdfModal({ invoice, onClose, onBack }: { invoice: Invoice; onClo
       <a className="button-secondary" href={src} target="_blank" rel="noreferrer"><ExternalLink size={16} /> باز کردن در تب جدید</a>
       <a className="button-primary" href={`${src}&download=1`}><Download size={16} /> دانلود</a>
     </div>
+  </Shell>;
+}
+
+export function ReceiptStatusModal({ item, onClose, onSaved }: { item: ReceivedItem; onClose: () => void; onSaved: Saved }) {
+  const restoring = item.status !== "received";
+  const [status, setStatus] = useState(restoring ? "received" : "returned");
+  const [changedOn, setChangedOn] = useState(todayISO());
+  const [reason, setReason] = useState("");
+  const { busy, error, run } = useSubmit(onSaved);
+  return <Shell eyebrow={item.companyName} title={item.title} onClose={onClose}>
+    <form className="modal-form" onSubmit={e => {
+      e.preventDefault();
+      void run(async () => {
+        await crmAction("receivedItem.status", { id: item.id, status, changedOn, reason });
+        return "وضعیت دریافتی ثبت شد";
+      });
+    }}>
+      <p className="money-note">{receiptLabels[item.status]} · مبلغ اصلی {formatRial(item.originalTotal)} ریال</p>
+      {item.statusHistory.length > 0 && <details>
+        <summary>تاریخچه تغییرات</summary>
+        {item.statusHistory.map((h, i) => <p key={i}>{formatDate(h.changedOn)} · {receiptLabels[h.status]} · {formatRial(h.originalTotal)} ریال — {h.reason}</p>)}
+      </details>}
+      {restoring ? <p>با بازگردانی، مبلغ اصلی دوباره در حساب منظور می‌شود.</p> : <>
+        <label className="field"><span>عملیات</span><Select value={status} onChange={setStatus} options={[
+          { value: "returned", label: "عودت کامل" }, { value: "void", label: "ابطال ثبت" },
+        ]} /></label>
+        <p className="money-note">مبلغ مؤثر کل ردیف صفر می‌شود و سابقه آن باقی می‌ماند.</p>
+      </>}
+      <div className="field"><span>تاریخ تغییر</span><JalaliDateInput value={changedOn} onChange={setChangedOn} withShortcuts /></div>
+      <label className="field"><span>دلیل تغییر</span><textarea required maxLength={500} rows={2} value={reason} onChange={e => setReason(e.target.value)} /></label>
+      <FormError error={error} />
+      <div className="modal-actions">
+        <button type="button" className="button-secondary" onClick={onClose}>انصراف</button>
+        <button className="button-primary" disabled={busy || !changedOn || !reason.trim()} type="submit">
+          {restoring ? "بازگردانی" : status === "returned" ? "ثبت عودت" : "ثبت ابطال"}
+        </button>
+      </div>
+    </form>
   </Shell>;
 }
