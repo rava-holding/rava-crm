@@ -1,24 +1,23 @@
+import { authForm } from "@/lib/auth-form";
 import { NextRequest } from "next/server";
-import { isOwner, sendStaffLink } from "@/lib/team-auth";
-import { readForm } from "@/lib/request-security";
+import { isOwner, sendStaffPasswordReset } from "@/lib/team-auth";
 import { sendAdminResetLink } from "@/lib/admin-auth";
 import { redirectTo } from "@/lib/redirect";
-import { crossOriginResponse } from "@/lib/request-security";
 import { limitRequest } from "@/lib/rate-limit";
 
 export const dynamic = "force-dynamic";
 
 export async function POST(request: NextRequest) {
-  const blocked = crossOriginResponse(request);
-  if (blocked) return blocked;
   const done = () => redirectTo(request, "/login/forgot?sent=1");
+  const form = await authForm(request, "forgot");
+  if (form instanceof Response) return form;
   try {
     const limit = await limitRequest(request, "admin-forgot", 5, 15 * 60_000);
     if (limit.allowed) {
-      const email = String((await readForm(request)).get("email") ?? "");
+      const email = String(form.get("email") ?? "");
       if(isOwner(email)) await sendAdminResetLink();
-      else await sendStaffLink(email);
+      else await sendStaffPasswordReset(email);
     }
-  } catch (error) { console.error("admin reset mail failed", error); }
+  } catch { console.error("auth.mail.failed"); }
   return done();
 }

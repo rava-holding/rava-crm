@@ -476,6 +476,18 @@ export async function teamAction(name: string, payload: unknown) {
   if (name === "invite") {
     const { name: displayName, email, grants: items } = operations.invite.parse(payload);
     if (isOwner(email)) throw new CrmError("این ایمیل برای مالک رزرو شده است.");
+    const [existing] = await db
+      .select({ name: staff.name, status: staff.status })
+      .from(staff)
+      .where(eq(staff.email, email))
+      .limit(1);
+    if (existing) {
+      throw new CrmError(
+        existing.status === "invited"
+          ? `«${existing.name}» با این ایمیل قبلاً دعوت شده است. فرم دعوت را ببندید؛ در لیست «اعضای تیم» دیده می‌شود و از همان‌جا «ارسال مجدد» بزنید.`
+          : `«${existing.name}» با این ایمیل از قبل عضو است. فرم را ببندید و در لیست «اعضای تیم» ببینید.`,
+      );
+    }
     const [u] = await db
       .insert(staff)
       .values({ name: displayName, email, status: "invited" })

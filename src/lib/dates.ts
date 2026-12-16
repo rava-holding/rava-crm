@@ -32,6 +32,13 @@ export function addDaysISO(days: number) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** Gregorian ISO date plus n calendar days (Tehran noon anchor), as "YYYY-MM-DD". */
+export function addDaysFromISO(iso: string, days: number) {
+  const d = toDate(iso.slice(0, 10));
+  d.setDate(d.getDate() + days);
+  return dateToISO(d);
+}
+
 /** "1405-08-04" (Latin digits), handy for AI clients. */
 export function toJalaliISO(date: string | Date | null | undefined) {
   if (!date) return "";

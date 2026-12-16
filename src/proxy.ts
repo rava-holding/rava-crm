@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+import { FORM_COOKIE, validNonce } from "@/lib/auth-form";
 import { NextRequest, NextResponse } from "next/server";
 import { CLIENT_COOKIE, SESSION_COOKIE, verifyClientSession, verifySession } from "@/lib/auth";
 import { redirectTo } from "@/lib/redirect";
@@ -21,6 +23,16 @@ export async function proxy(request: NextRequest) {
     if (await verifyClientSession(request.cookies.get(CLIENT_COOKIE)?.value)) return NextResponse.next();
     if (path.startsWith("/api/")) return NextResponse.json({ error: "ابتدا وارد شوید." }, { status: 401 });
     return redirectTo(request, "/client/login");
+  }
+  if (/^\/login(?:\/(?:forgot|reset))?\/?$/.test(path) && request.method === "GET") {
+    const current = request.cookies.get(FORM_COOKIE)?.value;
+    if (!validNonce(current)) {
+      const nonce = randomBytes(32).toString("base64url");
+      request.cookies.set(FORM_COOKIE, nonce);
+      const response = NextResponse.next({ request: { headers: request.headers } });
+      response.cookies.set(FORM_COOKIE, nonce, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/" });
+      return response;
+    }
   }
   if (PUBLIC.test(path)) return NextResponse.next();
   if (await verifySession(request.cookies.get(SESSION_COOKIE)?.value)) return NextResponse.next();
