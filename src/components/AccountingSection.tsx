@@ -4,14 +4,15 @@ import { useState } from "react";
 import { ArrowLeft, BadgeCheck, ExternalLink, FilePlus2, FileText, Gift, Landmark, Pencil, Plus, Receipt, RotateCcw, Trash2, Wallet } from "lucide-react";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { Select } from "@/components/Select";
-import { ContractModal, InvoiceModal, PaymentModal, PdfModal, ReceivedModal, SellerModal } from "@/components/AccountingModals";
-import { crmAction, STATUS_CHIP, type AccountingData, type Invoice, type Payment, type ReceivedItem, type Ref } from "@/components/accounting-types";
+import { ContractModal, InvoiceModal, PaymentModal, PdfModal, ReceiptStatusModal, ReceivedModal, SellerModal } from "@/components/AccountingModals";
+import { receiptLabels, crmAction, STATUS_CHIP, type AccountingData, type Invoice, type Payment, type ReceivedItem, type Ref } from "@/components/accounting-types";
 import { INVOICE_STATUSES } from "@/lib/constants";
 import { digits, formatDate } from "@/lib/dates";
 import { formatRial, formatToman } from "@/lib/money";
 import { safeExternalUrl } from "@/lib/url";
 
 type Open =
+  | { kind: "receiptStatus"; item: ReceivedItem }
   | { kind: "invoice"; invoice: Invoice | null; defaults?: { companyId?: number; projectId?: number } }
   | { kind: "payment"; payment: Payment | null; defaults?: { companyId?: number; projectId?: number | null; invoiceId?: number; amount?: number } }
   | { kind: "received"; item: ReceivedItem | null; defaults?: { companyId?: number; projectId?: number } }
@@ -31,6 +32,7 @@ export function useAccounting(data: AccountingData, companies: Ref[], projects: 
   const fresh = (id: number) => data.invoices.find(i => i.id === id) ?? null;
   const activeModal = !open ? null
     : open.kind === "seller" ? <SellerModal seller={data.seller} onClose={() => setOpen(null)} onSaved={saved} />
+    : open.kind === "receiptStatus" ? <ReceiptStatusModal item={open.item} onClose={() => setOpen(null)} onSaved={saved} />
     : open.kind === "received" ? <ReceivedModal key={open.item?.id ?? "new"} item={open.item} defaults={open.defaults} companies={companies} projects={projects} onClose={() => setOpen(null)} onSaved={saved} />
     : open.kind === "pdf" ? <PdfModal invoice={open.invoice} onClose={() => setOpen(null)} onBack={open.fromInvoice ? () => setOpen({ kind: "invoice", invoice: open.invoice }) : undefined} />
     : open.kind === "contract" ? <ContractModal project={open.project} milestones={data.milestones.filter(m => m.projectId === open.project.id)} onClose={() => setOpen(null)} onSaved={saved} />
@@ -79,6 +81,7 @@ export function useAccounting(data: AccountingData, companies: Ref[], projects: 
   }
   return {
     element, fromMilestone, removePayment, removeInvoice, removeReceived,
+    receiptStatus: (item: ReceivedItem) => setOpen({ kind: "receiptStatus", item }),
     received: (item: ReceivedItem | null, defaults?: { companyId?: number; projectId?: number }) => setOpen({ kind: "received", item, defaults }),
     invoice: (invoice: Invoice | null, defaults?: { companyId?: number; projectId?: number }) => setOpen({ kind: "invoice", invoice, defaults }),
     payment: (payment: Payment | null, defaults?: { companyId?: number; projectId?: number | null; invoiceId?: number; amount?: number }) => setOpen({ kind: "payment", payment, defaults }),
@@ -124,12 +127,16 @@ export function PaymentTable({ payments, api, showCompany = true }: { payments: 
 
 export function ReceivedTable({ items, api, showCompany = true }: { items: ReceivedItem[]; api: AccountingApi; showCompany?: boolean }) {
   if (!items.length) return <div className="empty-state"><div className="empty-icon"><Gift size={22} /></div><strong>دریافتی ثبت نشده</strong><p>کالا یا خدمتی که از طرف تهاتر گرفته‌اید را با «دریافت کالا/خدمت» وارد کنید.</p></div>;
-  return <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th>{showCompany && <th>از شرکت</th>}<th>عنوان</th><th>نوع</th><th>تعداد</th><th>قیمت واحد (ریال)</th><th>جمع (ریال)</th><th className="th-actions"><span className="sr-only">عملیات</span></th></tr></thead><tbody>
-    {items.map(r => <tr key={r.id}><td>{formatDate(r.receivedOn)}</td>{showCompany && <td>{r.companyName}{r.projectName ? <small className="hours-company"> · {r.projectName}</small> : null}</td>}<td>{r.title}{r.note ? <small className="hours-company"> · {r.note}</small> : null}</td><td>{r.kind}</td><td className="cp-num">{digits(r.quantity)}</td><td className="cp-num">{formatRial(r.unitPrice)}</td><td className="cp-num">{formatRial(r.total)}</td>
+  return <div className="cp-table-wrap"><table className="cp-table"><thead><tr><th>تاریخ</th>{showCompany && <th>از شرکت</th>}<th>عنوان</th><th>نوع</th><th>تعداد</th><th>قیمت واحد (ریال)</th><th>وضعیت</th><th>مبلغ مؤثر (ریال)</th><th className="th-actions"><span className="sr-only">عملیات</span></th></tr></thead><tbody>
+    {items.map(r => <tr key={r.id}><td>{formatDate(r.receivedOn)}</td>{showCompany && <td>{r.companyName}{r.projectName ? <small className="hours-company"> · {r.projectName}</small> : null}</td>}<td>{r.title}{r.note ? <small className="hours-company"> · {r.note}</small> : null}</td><td>{r.kind}</td><td className="cp-num">{digits(r.quantity)}</td><td className="cp-num">{formatRial(r.unitPrice)}</td>
+      <td><button type="button" className="button-secondary" aria-label={`تغییر وضعیت ${r.title}، ${receiptLabels[r.status]}`} onClick={() => api.receiptStatus(r)}>
+        {receiptLabels[r.status]} · {r.status === "received" ? "عودت یا ابطال" : "بازگردانی"}
+      </button></td>
+      <td className="cp-num">{r.status !== "received" && <><del>{formatRial(r.originalTotal)}</del><br /></>}{formatRial(r.total)}</td>
       <td className="hours-actions">
         <div className="row-actions">
           {safeExternalUrl(r.url) && <a className="icon-button tiny" aria-label="باز کردن لینک محصول" data-tip="لینک محصول" href={safeExternalUrl(r.url)!} target="_blank" rel="noopener noreferrer"><ExternalLink size={15} /></a>}
-          <button type="button" className="icon-button tiny" aria-label={`ویرایش ${r.title}`} data-tip="ویرایش" onClick={() => api.received(r)}><Pencil size={15} /></button>
+          {r.status === "received" && <button type="button" className="icon-button tiny" aria-label={`ویرایش ${r.title}`} data-tip="ویرایش" onClick={() => api.received(r)}><Pencil size={15} /></button>}
           <button type="button" className="icon-button tiny danger-on-hover" aria-label={`حذف ${r.title}`} data-tip="حذف" onClick={() => void api.removeReceived(r)}><Trash2 size={15} /></button>
         </div>
       </td></tr>)}

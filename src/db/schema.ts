@@ -368,12 +368,13 @@ export const invoiceDeductions = pgTable("invoice_deductions", {
   sort: integer("sort").notNull().default(0),
 }, t => [index("invoice_deductions_invoice_idx").on(t.invoiceId)]);
 
-// Barter: goods or services we RECEIVE from a company (e.g. gamepads from Tribune), in rials. total = quantity × unitPrice.
+// Barter: goods or services we RECEIVE from a company (e.g. gamepads from Tribune), in rials. Inactive rows retain their original price.
 export const receivedItems = pgTable("received_items", {
   id: serial("id").primaryKey(),
   companyId: integer("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
   projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
   receivedOn: text("received_on").notNull(),
+  statusHistory: jsonb("status_history").$type<{ status: "received" | "returned" | "void"; changedOn: string; reason: string; actorId: number | null; recordedAt: string; originalTotal: number }[]>().notNull().default([]),
   kind: text("kind").notNull().default("کالا"),
   title: text("title").notNull(),
   quantity: integer("quantity").notNull().default(1),

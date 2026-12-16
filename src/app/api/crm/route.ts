@@ -112,6 +112,7 @@ async function post(request: NextRequest) {
     else if (action === "invoice.status") await accounting.setInvoiceStatus(id, String(payload.status || ""));
     else if (action === "receivedItem.create") await accounting.addReceivedItem(payload);
     else if (action === "receivedItem.update") await accounting.updateReceivedItem(id, payload);
+    else if (action === "receivedItem.status") await accounting.changeReceivedStatus(id, payload);
     else if (action === "payment.create") await accounting.recordPayment(payload);
     else if (action === "payment.update") await accounting.updatePayment(id, payload);
     else if (action === "payment.delete") { const [p] = (await accounting.listPayments()).filter(x => x.id === id); await crm.remove("payment", id); await accounting.afterPaymentDeleted(p?.invoiceId ?? null); }
