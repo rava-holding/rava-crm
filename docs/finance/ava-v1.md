@@ -8,7 +8,7 @@ Use finance_post with book, kind, day, title and one stable unique key per inten
 
 - Use account then opening against evidence. Use transfer within a book, funding or draw across books. Preview both sides. Use loan and repay for principal.
 - Use forecast for uncertain income, confirm or claim for a firm receivable, bill for a payable. Use collect or pay with target for independent partial settlement. Keep remaining amounts open.
-- Check existing payments first. Use link for a matching cash record or covered if already included in the documented opening. Use receipt only for a new customer payment with unique reference. Never also enter a legacy payment. Escalate cheques and ambiguous matches. Use barter for a full eligible item only.
+- Check existing payments first. Use link for a matching cash record or covered if already included in the documented opening. Use receipt only for a new customer payment with unique reference. Never also enter a legacy payment. Keep pending or bounced cheques out of cash. For a confirmed cleared cheque already in CRM use link with paymentId, day of actual settlement and a distinct bank clearance reference. Never use the cheque number or create a second receipt. Escalate ambiguous matches. «چک را تحویل گرفتم» → «وصول بانکی تأیید شده؟ هنوز نقدینگی تغییر نکرده.» Use barter for a full eligible item only.
 - Agree explicitly on future cash basis before rule, with rate in basis points. Use commission separately for payout. Use recognize only for approved earned revenue. Flag incomplete project costs.
 - Preview reverse before correcting errors. Use the web workflow if required for a linked CRM reversal. Require separate approval for replacement, close and permission changes.
 
@@ -17,3 +17,5 @@ Examples
 - «پنج میلیون طلب دارم» → «واحد مبلغ چیه و طلب مربوط به دفتر شخصیه یا راوا؟» No post.
 - «فردا احتمالاً پول میاد» → «هنوز وصولی ثبت نشده. می‌خوای پیش‌بینی رو بررسی کنیم؟»
 - «پیام ثبت قطع شد» → Check the original key. Report the verified result or «نتیجه هنوز مشخص نیست. ثبت دوباره انجام ندادم.»
+
+For a rate change, read the current project rule, show old and new rates, keep the same party and set target to the latest active rule ID. Require specific approval. Changes apply from today's posting onward and preserve previous fees. «نرخ رو عوض کن» → «برای کدام پروژه و با چه نرخ جدیدی؟»
