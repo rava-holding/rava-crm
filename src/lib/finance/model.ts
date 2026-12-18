@@ -9,6 +9,7 @@ export const captions = {
   income: "درآمد",
   expense: "هزینه",
   transfer: "انتقال داخلی",
+  openingDebt: "بدهی ابتدای دوره",
   loan: "دریافت قرض",
   repay: "بازپرداخت اصل قرض",
   funding: "آورده از شخصی",
@@ -29,6 +30,8 @@ export const captions = {
   close: "بستن دوره",
 };
 export type Kind = keyof typeof captions;
+export const isPrincipal = (kind: Kind) =>
+  kind === "loan" || kind === "openingDebt";
 export type Book = "PERSONAL" | "BUSINESS";
 export type Line = { account: string; amount: string };
 export type Payload = {
@@ -99,7 +102,9 @@ export function summary(rows: EventRow[], today: string) {
       balance: String(totals.get("cash:" + e.id) ?? 0),
     }));
   const obligations = live
-    .filter((e) => ["claim", "forecast", "bill", "loan"].includes(e.kind))
+    .filter((e) =>
+      ["claim", "forecast", "bill", "loan", "openingDebt"].includes(e.kind),
+    )
     .map((e) => ({
       id: e.id,
       title: e.payload.title,
@@ -151,6 +156,7 @@ export function summary(rows: EventRow[], today: string) {
     obligations
       .filter((o) => o.kind === k)
       .reduce((a, o) => a + BigInt(o.remaining), BigInt(0));
+  const payable = out("bill") + out("loan") + out("openingDebt");
   const plan = [7, 30].map((days) => {
     const end = new Date(Date.parse(today) + days * 86400000)
       .toISOString()
@@ -160,7 +166,7 @@ export function summary(rows: EventRow[], today: string) {
         (o) =>
           o.due &&
           o.due <= end &&
-          (o.due >= today || o.kind === "bill" || o.kind === "loan"),
+          (o.due >= today || o.kind === "bill" || isPrincipal(o.kind)),
       )
       .map((o) => ({ ...o, due: o.due! < today ? today : o.due! }));
     let base = cash - reserved,
@@ -170,7 +176,7 @@ export function summary(rows: EventRow[], today: string) {
     for (const day of [...new Set(dated.map((o) => o.due!))].sort()) {
       for (const o of dated.filter((o) => o.due === day)) {
         const n = BigInt(o.remaining);
-        if (o.kind === "bill" || o.kind === "loan") {
+        if (o.kind === "bill" || isPrincipal(o.kind)) {
           base -= n;
           stress -= n;
         } else if (day >= today && o.kind === "claim") base += n;
@@ -191,10 +197,10 @@ export function summary(rows: EventRow[], today: string) {
     costs,
     cash: String(cash),
     commissionDue: String(reserved),
-    free: String(cash - reserved - out("bill") - out("loan")),
+    free: String(cash - reserved - payable),
     receivable: String(out("claim")),
     forecast: String(out("forecast")),
-    payable: String(out("bill") + out("loan")),
+    payable: String(payable),
     accounts,
     projects,
     obligations,
