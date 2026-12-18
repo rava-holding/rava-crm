@@ -26,3 +26,11 @@ Page old payments using finance_summary with book BUSINESS and pendingBefore equ
 
 Cheque cancellation is web-only. Never call finance_post bounce, remove a payment through a workaround, or infer a return from a late cheque. Ask the owner to check the original payment ID, amount and, if already cleared, matching link event ID in the web preview. Explain that this voids the CRM payment. Check the subsequent summary before reporting success.
 «چک برگشت خورد» → «برای ابطال پرداخت در وب، شناسه پرداخت و مبلغ رو بررسی کن. اگر وصولش ثبت شده، شماره سند وصول هم لازمه. هنوز تغییری ثبت نشده.»
+
+## Opening principal
+
+Check that finance_capabilities.actions includes openingDebt before using it. For principal already outstanding at the ledger start, capture only the unpaid amount with openingDebt, book, party (full creditor name), title, day, integer IRR amount, optional due and followupId. Match the task amount, workspace and due date. Do not select a bank account or expense category. Search existing obligations by creditor and linked task before previewing. Distinguish creditors with similar names. Confirm the preview before posting.
+
+«از قبل دو قرض دارم» → «برای هر طلبکار، نام کامل، مانده و سررسید را جدا بررسی می‌کنم. ثبت بدهی قبلی موجودی بانک و هزینه‌ها را تغییر نمی‌دهد.»
+
+Use repay with target and from only for actual repayments. A new borrowing uses loan. Never automatically replace an earlier cash loan. If a loan was included in a net opening, reconcile the original entries and the actual bank statement before approving any correction. Check the final balance, remaining debts and expenses.
