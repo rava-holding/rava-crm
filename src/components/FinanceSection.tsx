@@ -25,9 +25,16 @@ const digits = (s: string) =>
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
     .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)))
     .replace(/[,٬ ]/g, "");
-async function load(book: Book, before?: number): Promise<Report> {
+async function load(
+  book: Book,
+  before?: number,
+  pendingBefore?: number,
+): Promise<Report> {
   const res = await fetch(
-    "/api/finance?book=" + book + (before ? "&before=" + before : ""),
+    "/api/finance?book=" +
+      book +
+      (before ? "&before=" + before : "") +
+      (pendingBefore ? "&pendingBefore=" + pendingBefore : ""),
     { cache: "no-store" },
   );
   if (!res.ok) throw Error("دفتر در دسترس نیست یا هنوز فعال نشده است.");
@@ -58,11 +65,13 @@ export function FinanceSection({
     body: Record<string, unknown>;
     token: string;
     fee?: string;
+    settlementDay?: string;
     lines: { account: string; amount: string }[];
   }>();
+  const needsPersonal = all || kind === "funding" || kind === "draw";
   useEffect(() => {
     let active = true;
-    Promise.all([load(book), personal ? undefined : load("PERSONAL")])
+    Promise.all([load(book), needsPersonal ? load("PERSONAL") : undefined])
       .then(([a, b]) => {
         if (active) {
           set(a);
@@ -75,7 +84,7 @@ export function FinanceSection({
     return () => {
       active = false;
     };
-  }, [book, refresh, personal]);
+  }, [book, refresh, needsPersonal]);
   if (!data) return error ? <p role="alert">{error}</p> : <Loader />;
   function change(k: string, v: string) {
     edit({ ...fields, [k]: v });
@@ -169,6 +178,7 @@ export function FinanceSection({
           body,
           token: out.confirm_token,
           fee: out.payload.fee,
+          settlementDay: out.payload.settlementDay,
           lines: [...out.legs, ...out.second],
         });
         return;
@@ -257,17 +267,39 @@ export function FinanceSection({
         <article>
           <h2>دریافت‌های قبلی بدون اتصال به دفتر</h2>
           <p>
-            تا ۵۰ مورد آخر، پیش از تطبیق در نقد دفتر نیستند. برای مبالغ قبلی،
+            پرداخت‌های زیر پیش از تطبیق در نقد دفتر نیستند. برای مبالغ قبلی،
             «دریافت لحاظ‌شده در افتتاحیه» فقط پیوند ایجاد می‌کند و پول به بانک
             اضافه نمی‌کند. برای چک فقط پس از وصول، اتصال پرداخت موجود را با
             تاریخ وصول و کد بانکی ثبت کنید.
           </p>
-          {data.pending.slice(0, 50).map((r) => (
+          {data.pending.map((r) => (
             <p key={r.id}>
               #{r.id} · {toJalaliISO(r.day)} · {r.method} · {label(r.amount)} ·
               پروژه {r.project ?? "نامشخص"}
             </p>
           ))}
+          {data.nextPending && (
+            <button
+              disabled={busy || !!preview}
+              onClick={async () => {
+                wait(true);
+                try {
+                  const next = await load(book, undefined, data.nextPending!);
+                  set({
+                    ...data,
+                    pending: [...data.pending, ...next.pending],
+                    nextPending: next.nextPending,
+                  });
+                } catch (e) {
+                  fail((e as Error).message);
+                } finally {
+                  wait(false);
+                }
+              }}
+            >
+              پرداخت‌های قدیمی‌تر
+            </button>
+          )}
         </article>
       )}
       {error && <p role="alert">{error}</p>}
@@ -293,6 +325,7 @@ export function FinanceSection({
                         ([k]) =>
                           !personal ||
                           ![
+                            "bounce",
                             "covered",
                             "grantRead",
                             "revokeRead",
@@ -319,6 +352,8 @@ export function FinanceSection({
                 </label>
                 {!show(
                   "archive",
+                  "grantRead",
+                  "revokeRead",
                   "rule",
                   "account",
                   "close",
@@ -415,6 +450,11 @@ export function FinanceSection({
                   field("party", "طرف حساب")}
                 {show("claim", "bill", "loan", "forecast") &&
                   field("followupId", "شناسه پیگیری اختیاری")}
+                {show("bounce") &&
+                  field(
+                    "target",
+                    "شماره سند وصول (برای چک وصول‌نشده خالی بگذارید)",
+                  )}
                 {show("reverse") && field("target", "شماره سند")}
                 {show("rule") &&
                   field(
@@ -423,7 +463,7 @@ export function FinanceSection({
                   )}
                 {show("rule") &&
                   field("rate", "نرخ از ۱۰٬۰۰۰ · برای ۲۰٪ عدد ۲۰۰۰")}
-                {show("covered", "link") &&
+                {show("covered", "link", "bounce") &&
                   field("paymentId", "شناسه پرداخت قبلی")}
                 {show("claim", "receipt") &&
                   !personal &&
@@ -441,6 +481,18 @@ export function FinanceSection({
                   {fields.amount && " · " + fields.amount + " تومان"}{" "}
                   {preview.fee && " · سهم معرف " + label(preview.fee)}
                 </p>
+                {kind === "bounce" && (
+                  <p role="alert">
+                    پرداخت شماره {fields.paymentId} در سیستم باطل می‌شود. هیچ
+                    عملیات بانکی انجام نمی‌شود.
+                  </p>
+                )}
+                {preview.settlementDay && (
+                  <p>
+                    تاریخ وصول {toJalaliISO(preview.settlementDay)} · تاریخ ثبت{" "}
+                    {toJalaliISO(String(preview.body.day))}
+                  </p>
+                )}
                 {preview.lines.map((l, i) => (
                   <p key={i}>
                     <bdi>{l.account}</bdi> · {label(l.amount)}
@@ -515,6 +567,17 @@ export function FinanceSection({
                   {e.payload.title} {e.payload.category} ·{" "}
                   {label(e.payload.amount)}
                 </summary>
+                {e.payload.settlementDay && (
+                  <p>تاریخ وصول {toJalaliISO(e.payload.settlementDay)}</p>
+                )}
+                {e.payload.paymentId && (
+                  <p>شناسه پرداخت {e.payload.paymentId}</p>
+                )}
+                {e.payload.rate && (
+                  <p>
+                    نرخ {e.payload.rate / 100}٪ · {e.payload.party}
+                  </p>
+                )}
                 {e.legs.map((l, i) => (
                   <p key={i}>
                     {l.account} · {label(l.amount)}
