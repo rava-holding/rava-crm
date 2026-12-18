@@ -43,10 +43,10 @@ function UnitPicker({
     </div>
   );
 }
-function money(unit: Unit) {
-  return (s: string) => (
+function renderMoney(rial: string, unit: Unit) {
+  return (
     <span className="fin-money">
-      <bdi dir="ltr">{displayAmount(s, unit)}</bdi> <small>{unit}</small>
+      <bdi dir="ltr">{displayAmount(rial, unit)}</bdi> <small>{unit}</small>
     </span>
   );
 }
@@ -83,7 +83,7 @@ export function FinanceSection({
     personal = workspace === "PERSONAL";
   const book = personal ? "PERSONAL" : "BUSINESS";
   const [unit, setUnit] = useState<Unit>("تومان");
-  const label = money(unit);
+  const label = (s: string) => renderMoney(s, unit);
   const [masked, hide] = useState(false);
   const [data, set] = useState<Report>(),
     [other, setOther] = useState<Report>(),
@@ -468,8 +468,9 @@ export function FinanceSection({
                     {fields.amount && asRial(fields.amount, unit) && (
                       <small>
                         معادل{" "}
-                        {money(unit === "تومان" ? "ریال" : "تومان")(
+                        {renderMoney(
                           asRial(fields.amount, unit)!,
+                          unit === "تومان" ? "ریال" : "تومان",
                         )}
                       </small>
                     )}
@@ -732,7 +733,7 @@ export function FinanceSection({
 
 export function ScopedFinance() {
   const [unit, setUnit] = useState<Unit>("تومان");
-  const label = money(unit);
+  const label = (s: string) => renderMoney(s, unit);
   const [rows, set] =
     useState<{ project_id: number; cost: string; revenue: string }[]>();
   const [failed, fail] = useState(false);
