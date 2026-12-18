@@ -46,6 +46,7 @@ export function GET(req: NextRequest) {
       book.data,
       query.get("asOf") || undefined,
       Number(query.get("before")) || undefined,
+      Number(query.get("pendingBefore")) || undefined,
     );
   });
 }
