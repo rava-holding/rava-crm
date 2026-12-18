@@ -1,6 +1,13 @@
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { asStaff, db } from "@/db";
-import { companies, projects, staff, grants, payments } from "@/db/schema";
+import {
+  companies,
+  projects,
+  staff,
+  grants,
+  payments,
+  followups,
+} from "@/db/schema";
 import { sql } from "drizzle-orm";
 import { allowedTotals, write, report } from "@/lib/finance/service";
 import { todayISO, addDaysISO } from "@/lib/dates";
@@ -476,4 +483,117 @@ it("recovers a lost MCP confirmation and rejects ambiguous amounts", async () =>
     ).isError,
   ).toBe(true);
   expect((await owner(() => report("PERSONAL"))).entries.length).toBe(1);
+});
+
+it("tracks two prior debts with no bank or expense impact and independent repayments", async () => {
+  const book = "PERSONAL",
+    to = await post("account", { book });
+  await post("opening", { book, to, amount: "9000" });
+  const first = await post("openingDebt", {
+    book,
+    party: "first",
+    due: addDaysISO(-1),
+    amount: "6000",
+  });
+  const second = await post("openingDebt", {
+    book,
+    party: "second",
+    due: addDaysISO(10),
+    amount: "6000",
+  });
+  const view = () => owner(() => report(book));
+  const state = await view();
+  expect(state).toMatchObject({
+    cash: "9000",
+    payable: "12000",
+    free: "-3000",
+    costs: [],
+  });
+  expect(state.plan.map((x) => x.base)).toEqual(["3000", "-3000"]);
+  expect((await owner(() => report("BUSINESS"))).payable).toBe("0");
+  const repayment = await post("repay", {
+    book,
+    target: first,
+    from: to,
+    amount: "2000",
+  });
+  expect((await view()).obligations.map((x) => x.remaining)).toEqual([
+    "4000",
+    "6000",
+  ]);
+  expect(await view()).toMatchObject({
+    cash: "7000",
+    free: "-3000",
+    costs: [],
+  });
+  await expect(
+    owner(() =>
+      write(
+        payload("repay", { book, target: first, from: to, amount: "4001" }),
+      ),
+    ),
+  ).rejects.toThrow();
+  await expect(
+    owner(() => write(payload("reverse", { book, target: first }))),
+  ).rejects.toThrow();
+  await post("reverse", { book, target: repayment });
+  await post("reverse", { book, target: second });
+  expect(await view()).toMatchObject({
+    cash: "9000",
+    payable: "6000",
+    costs: [],
+  });
+  await post("repay", { book, target: first, from: to, amount: "6000" });
+  expect(await view()).toMatchObject({ cash: "3000", payable: "0", costs: [] });
+});
+
+it("checks linked personal follow-ups and requires the creditor through MCP", async () => {
+  const book = "PERSONAL",
+    due = addDaysISO(3);
+  const [task] = await db
+    .insert(followups)
+    .values({
+      title: "synthetic",
+      workspaceType: book,
+      createdBy: 1,
+      sharedWithClient: false,
+      personalAmountRial: 6000,
+      dueDate: due,
+    })
+    .returning();
+  const args = payload("openingDebt", {
+    book,
+    party: "sample",
+    amount: "6000",
+    due,
+    followupId: task.id,
+  });
+  for (const change of [
+    { party: "" },
+    { to: 1 },
+    { amount: "6001" },
+    { due: addDaysISO(4) },
+    { book: "BUSINESS" },
+  ]) {
+    await expect(owner(() => write({ ...args, ...change }))).rejects.toThrow();
+  }
+  const preview = (await rpc("finance_post", args)).json as {
+    confirm_token: string;
+  };
+  expect(preview.confirm_token).toBeTruthy();
+  const commit = { ...args, confirm_token: preview.confirm_token };
+  expect((await rpc("finance_post", commit)).json).toMatchObject({
+    status: "posted",
+  });
+  expect((await rpc("finance_post", commit)).json).toMatchObject({
+    replayed: true,
+  });
+  await expect(
+    owner(() => write({ ...args, key: "second-attempt" })),
+  ).rejects.toThrow();
+  expect(await owner(() => report(book))).toMatchObject({
+    cash: "0",
+    payable: "6000",
+    costs: [],
+  });
 });
