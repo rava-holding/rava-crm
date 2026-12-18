@@ -34,7 +34,7 @@ BEGIN
  IF NEW.reversal_of IS NOT NULL AND NOT EXISTS (SELECT 1 FROM public.finance_events WHERE id=NEW.reversal_of AND book=NEW.book AND reversal_of IS NULL) THEN
    RAISE EXCEPTION 'Invalid reversal';
  END IF;
- IF jsonb_typeof(NEW.legs)<>'array' OR (jsonb_array_length(NEW.legs)=0 AND NEW.kind NOT IN ('account','rule','claim','bill','forecast','confirm','close','archive','grantRead','revokeRead','reverse')) THEN RAISE EXCEPTION 'Missing postings'; END IF;
+ IF jsonb_typeof(NEW.legs)<>'array' OR (jsonb_array_length(NEW.legs)=0 AND NEW.kind NOT IN ('account','rule','claim','bill','forecast','confirm','close','covered','archive','grantRead','revokeRead','reverse')) THEN RAISE EXCEPTION 'Missing postings'; END IF;
  FOR l IN SELECT * FROM jsonb_array_elements(NEW.legs) LOOP
    IF coalesce(l->>'account','')='' OR coalesce(l->>'amount','') !~ '^-?[1-9][0-9]*$' THEN RAISE EXCEPTION 'Invalid line'; END IF;
    total:=total+(l->>'amount')::numeric;
