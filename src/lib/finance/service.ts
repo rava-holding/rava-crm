@@ -22,6 +22,7 @@ import {
   active,
   summary,
   captions,
+  isPrincipal,
   type Book,
   type Kind,
   type EventRow,
@@ -245,11 +246,13 @@ export async function write(raw: unknown) {
     "پروژه با عملیات سازگار نیست",
   );
   check(
-    !values.followupId || ["bill", "claim", "loan", "forecast"].includes(kind),
+    !values.followupId ||
+      ["bill", "claim", "loan", "openingDebt", "forecast"].includes(kind),
     "پیگیری فقط روی تعهد قابل ثبت است",
   );
   check(
-    !values.due || ["bill", "claim", "loan", "forecast"].includes(kind),
+    !values.due ||
+      ["bill", "claim", "loan", "openingDebt", "forecast"].includes(kind),
     "تاریخ سررسید فقط برای تعهد مجاز است",
   );
   check(
@@ -323,6 +326,14 @@ export async function write(raw: unknown) {
       .where(eq(staff.id, values.memberId));
     check(person, "عضو نامعتبر است");
   } else check(!values.memberId, "شناسه عضو فقط برای دسترسی مجاز است");
+  if (kind === "openingDebt") {
+    check(v.party, "نام طلبکار الزامی است");
+    check(
+      !from && !to && !target && !v.category,
+      "بدهی ابتدای دوره حساب نقدی، سند مرجع یا دسته هزینه ندارد",
+    );
+    line("opening", "loan");
+  }
   if (values.followupId) {
     const [task] = await db
       .select()
@@ -336,6 +347,18 @@ export async function write(raw: unknown) {
         (!task.projectId || task.projectId === p),
       "پیگیری سازگار نیست",
     );
+    if (kind === "openingDebt") {
+      check(!task.isDone && task.status !== "لغوشده", "پیگیری بسته است");
+      check(
+        task.personalAmountRial == null ||
+          BigInt(task.personalAmountRial) === n,
+        "مبلغ پیگیری با بدهی متفاوت است",
+      );
+      check(
+        !task.dueDate || task.dueDate === v.due,
+        "سررسید را با تاریخ پیگیری یکسان وارد کنید",
+      );
+    }
     check(
       !live.some((e) => e.payload.followupId === task.id),
       "این پیگیری قبلاً مرتبط شده",
@@ -360,17 +383,19 @@ export async function write(raw: unknown) {
       "تخصیص بیش از مانده یا پروژه نامعتبر",
     );
     check(
-      (
-        {
-          confirm: "forecast",
-          pay: "bill",
-          repay: "loan",
-          collect: "claim",
-          receipt: "claim",
-          link: "claim",
-          barter: "claim",
-        } as Record<string, string>
-      )[kind] === o.kind,
+      kind === "repay"
+        ? isPrincipal(o.kind)
+        : (
+            {
+              confirm: "forecast",
+              pay: "bill",
+
+              collect: "claim",
+              receipt: "claim",
+              link: "claim",
+              barter: "claim",
+            } as Record<string, string>
+          )[kind] === o.kind,
       "نوع تعهد ناسازگار است",
     );
     if (original?.payload.invoiceId)
