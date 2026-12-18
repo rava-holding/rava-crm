@@ -259,7 +259,8 @@ export function FinanceSection({
           <p>
             تا ۵۰ مورد آخر، پیش از تطبیق در نقد دفتر نیستند. برای مبالغ قبلی،
             «دریافت لحاظ‌شده در افتتاحیه» فقط پیوند ایجاد می‌کند و پول به بانک
-            اضافه نمی‌کند.
+            اضافه نمی‌کند. برای چک فقط پس از وصول، اتصال پرداخت موجود را با
+            تاریخ وصول و کد بانکی ثبت کنید.
           </p>
           {data.pending.slice(0, 50).map((r) => (
             <p key={r.id}>
@@ -416,6 +417,11 @@ export function FinanceSection({
                   field("followupId", "شناسه پیگیری اختیاری")}
                 {show("reverse") && field("target", "شماره سند")}
                 {show("rule") &&
+                  field(
+                    "target",
+                    "برای تغییر نرخ، شماره آخرین سند قاعده (از امروز)",
+                  )}
+                {show("rule") &&
                   field("rate", "نرخ از ۱۰٬۰۰۰ · برای ۲۰٪ عدد ۲۰۰۰")}
                 {show("covered", "link") &&
                   field("paymentId", "شناسه پرداخت قبلی")}
@@ -423,6 +429,8 @@ export function FinanceSection({
                   !personal &&
                   field("invoiceId", "شناسه فاکتور اختیاری")}
                 {show("receipt") && field("reference", "کد پیگیری یکتا")}
+                {show("link") &&
+                  field("reference", "کد بانکی وصول (فقط برای چک وصول‌شده)")}
                 {show("barter") && field("itemId", "شناسه کالای دریافتی")}
               </div>
             </fieldset>
