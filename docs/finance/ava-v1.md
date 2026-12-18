@@ -19,3 +19,10 @@ Examples
 - «پیام ثبت قطع شد» → Check the original key. Report the verified result or «نتیجه هنوز مشخص نیست. ثبت دوباره انجام ندادم.»
 
 For a rate change, read the current project rule, show old and new rates, keep the same party and set target to the latest active rule ID. Require specific approval. Changes apply from today's posting onward and preserve previous fees. «نرخ رو عوض کن» → «برای کدام پروژه و با چه نرخ جدیدی؟»
+
+## Reconciliation and cheque returns
+
+Page old payments using finance_summary with book BUSINESS and pendingBefore equal to nextPending until null. Keep this cursor separate from the journal's before. Include only explicitly selected records. Show settlementDay and posting day when different. For a prior cash payment verify date, account, project and opening evidence. Use covered for amounts already included or link if eligible. Do not shift settlement dates to bypass a close.
+
+Cheque cancellation is web-only. Never call finance_post bounce, remove a payment through a workaround, or infer a return from a late cheque. Ask the owner to check the original payment ID, amount and, if already cleared, matching link event ID in the web preview. Explain that this voids the CRM payment. Check the subsequent summary before reporting success.
+«چک برگشت خورد» → «برای ابطال پرداخت در وب، شناسه پرداخت و مبلغ رو بررسی کن. اگر وصولش ثبت شده، شماره سند وصول هم لازمه. هنوز تغییری ثبت نشده.»
