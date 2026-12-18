@@ -338,7 +338,7 @@ async function syncPaidStatus(invoiceId: number | null | undefined) {
   const [inv] = await withDetails(await db.select().from(invoices).where(eq(invoices.id, invoiceId)));
   if (!inv) return;
   if (inv.status === ISSUED && inv.totals.paid >= inv.totals.payable) await setInvoiceStatus(invoiceId, PAID);
-  else if (inv.status === PAID && inv.totals.paid < inv.totals.payable && inv.totals.paid > 0) await setInvoiceStatus(invoiceId, ISSUED);
+  else if (inv.status === PAID && inv.totals.paid < inv.totals.payable) await setInvoiceStatus(invoiceId, ISSUED);
 }
 
 export async function recordPayment(input: Input) {
@@ -468,8 +468,7 @@ export async function balances(companyId?: number, preloaded: { invoices?: Invoi
   const row = (projectId: number | null, contractAmount: number | null, invs: typeof live, pays: typeof paymentRows) => {
     const invoiced = sum(invs.map(i => i.totals.total)), payable = sum(invs.map(i => i.totals.payable)), held = sum(invs.map(i => i.totals.held));
     const received = sum(pays.map(p => p.amount));
-    const receivedOnInvoices = sum(pays.filter(p => p.invoiceId && invs.some(i => i.id === p.invoiceId)).map(p => p.amount));
-    return { projectId, contractAmount, invoiced, payable, held, received, dueNow: Math.max(0, payable - receivedOnInvoices), leftOnContract: contractAmount === null ? null : Math.max(0, contractAmount - received) };
+    return { projectId, contractAmount, invoiced, payable, held, received, dueNow: sum(invs.map(i => i.totals.remaining)), leftOnContract: contractAmount === null ? null : Math.max(0, contractAmount - received) };
   };
   return companyRows.map(c => {
     const cp = projectRows.filter(p => p.companyId === c.id);
