@@ -238,7 +238,10 @@ export async function write(raw: unknown) {
     !values.due || ["bill", "claim", "loan", "forecast"].includes(kind),
     "تاریخ سررسید فقط برای تعهد مجاز است",
   );
-  check(!values.reference || kind === "receipt", "مرجع برای دریافت جدید است");
+  check(
+    !values.reference || ["receipt", "link"].includes(kind),
+    "مرجع فقط برای دریافت جدید یا وصول چک است",
+  );
   const project = p ?? 0;
   const original = live.find((e) => e.id === target);
   let source: string | null = null,
@@ -327,7 +330,7 @@ export async function write(raw: unknown) {
         state.accounts.some((a) => a.id === target && a.balance === "0"),
       "مانده حساب باید صفر باشد",
     );
-  if (target && kind !== "reverse" && kind !== "archive") {
+  if (target && kind !== "reverse" && kind !== "archive" && kind !== "rule") {
     const o = state.obligations.find((x) => x.id === target);
     check(
       o && p === o.projectId && BigInt(o.remaining) >= n,
@@ -417,11 +420,25 @@ export async function write(raw: unknown) {
   }
   if (kind === "rule") {
     check(p && values.rate, "پروژه و نرخ برحسب یک ده‌هزارم لازم است");
+    const previous = live
+      .filter((e) => e.kind === "rule" && e.payload.projectId === p)
+      .at(-1);
     check(
-      !live.some((e) => e.kind === "rule" && e.payload.projectId === p),
-      "قاعده این پروژه فعال است",
+      previous?.id === target,
+      "برای تغییر نرخ شماره آخرین سند قاعده را وارد کنید",
     );
+    if (previous) {
+      check(
+        day === todayISO() && previous.payload.rate !== values.rate,
+        "تغییر نرخ از امروز و فقط با نرخ متفاوت مجاز است",
+      );
+      check(
+        previous.payload.party === values.party,
+        "طرف حساب قاعده نباید تغییر کند",
+      );
+    }
   }
+  let matchedPayment: typeof payments.$inferSelect | undefined;
   if (kind === "covered") {
     check(values.paymentId && biz && to, "حساب کاری و شناسه پرداخت لازم است");
     const [pay] = await db
@@ -440,6 +457,7 @@ export async function write(raw: unknown) {
         ),
       "وصول یا مانده افتتاحیه تطبیق ندارد",
     );
+    matchedPayment = pay;
     source = "payments:" + pay.id;
   }
   if (kind === "receipt" || kind === "link") {
@@ -466,8 +484,10 @@ export async function write(raw: unknown) {
       check(
         pay &&
           pay.projectId === p &&
-          pay.method !== "چک" &&
-          pay.paidOn === day &&
+          pay.companyId === v.companyId &&
+          (pay.method === "چک"
+            ? !!v.reference && pay.paidOn <= day
+            : !v.reference && pay.paidOn === day) &&
           BigInt(pay.amount) === n &&
           (!original?.payload.invoiceId ||
             pay.invoiceId === original.payload.invoiceId),
@@ -483,6 +503,24 @@ export async function write(raw: unknown) {
         ),
         "تعهد مرتبط با فاکتور را انتخاب کنید",
       );
+      matchedPayment = pay;
+      if (pay.method === "چک") {
+        check(
+          v.reference !== pay.reference,
+          "کد وصول بانکی باید با شماره چک متفاوت باشد",
+        );
+        const [duplicate] = await db
+          .select({ id: payments.id })
+          .from(payments)
+          .where(
+            and(
+              eq(payments.reference, v.reference!),
+              isNull(payments.deletedAt),
+            ),
+          )
+          .limit(1);
+        check(!duplicate, "این کد قبلاً در پرداخت‌ها ثبت شده است");
+      }
       source = "payments:" + pay.id;
     } else {
       check(
@@ -500,17 +538,25 @@ export async function write(raw: unknown) {
         "این دریافت وجود دارد. از اتصال پرداخت استفاده کنید",
       );
     }
+    if (v.reference)
+      check(
+        !live.some((e) => e.payload.reference === v.reference),
+        "کد وصول تکراری است",
+      );
     line(cash(to), "advance:" + p);
-    const rule = live.find(
-      (e) => e.kind === "rule" && e.payload.projectId === p,
-    );
+    const rules = live
+      .filter((e) => e.kind === "rule" && e.payload.projectId === p)
+      .reverse();
+    const effective = (date: string, id: number) =>
+      rules.find((r) => r.day <= date && r.id < id);
+    const rule = effective(day, Infinity);
     if (rule) {
       const total = live
         .filter(
           (e) =>
-            e.id > rule.id &&
             e.payload.projectId === p &&
-            ["link", "receipt"].includes(e.kind),
+            ["link", "receipt"].includes(e.kind) &&
+            effective(e.day, e.id)?.id === rule.id,
         )
         .reduce((a, e) => a + BigInt(e.payload.amount), zero);
       const accrued = (x: bigint) =>
@@ -625,6 +671,7 @@ export async function write(raw: unknown) {
   const proof = {
     key,
     digest,
+    matchedPayment,
     last: rows.at(-1)?.id ?? 0,
     other: other.at(-1)?.id ?? 0,
     legs,
@@ -688,27 +735,23 @@ export async function write(raw: unknown) {
           eq(financeEvents.requestKey, "pair:" + rev),
         ),
       );
-    await db
-      .insert(financeEvents)
-      .values({
-        ...row,
-        book: "PERSONAL",
-        payload: { title: v.title, amount: "0" },
-        reversalOf: mate.id,
-        legs: second,
-        requestKey: "pair:" + saved.id,
-      });
+    await db.insert(financeEvents).values({
+      ...row,
+      book: "PERSONAL",
+      payload: { title: v.title, amount: "0" },
+      reversalOf: mate.id,
+      legs: second,
+      requestKey: "pair:" + saved.id,
+    });
   }
   if (pair)
-    await db
-      .insert(financeEvents)
-      .values({
-        ...row,
-        book: "PERSONAL",
-        payload: { title: v.title, amount: v.amount, pair: true },
-        legs: second,
-        requestKey: "pair:" + saved.id,
-      });
+    await db.insert(financeEvents).values({
+      ...row,
+      book: "PERSONAL",
+      payload: { title: v.title, amount: v.amount, pair: true },
+      legs: second,
+      requestKey: "pair:" + saved.id,
+    });
   return { status: "posted", id: saved.id, book, payload: v, replayed: false };
 }
 export async function lookup(book: Book, key: string) {
