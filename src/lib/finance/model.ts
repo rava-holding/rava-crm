@@ -1,6 +1,7 @@
 export const captions = {
   grantRead: "اجازه مشاهده جمع هزینه و درآمد پروژه",
   revokeRead: "لغو مشاهده جمع هزینه و درآمد",
+  bounce: "برگشت چک و ابطال پرداخت در سیستم",
   covered: "دریافت لحاظ‌شده در افتتاحیه",
   archive: "بایگانی حساب",
   account: "ایجاد حساب",
@@ -44,6 +45,7 @@ export type Payload = {
   due?: string;
   rate?: number;
   fee?: string;
+  settlementDay?: string;
   pair?: boolean;
   memberId?: number;
   category?: string;
