@@ -7,6 +7,15 @@
 5. For each account document a cutoff, compare opening against a statement and reconcile each old payment exactly once. Mark covered only with evidence. Link later eligible receipts. Leave uncertain matches pending. Compare cash, outstanding claims, invoice payments, commissions and balanced entries independently. Review negative and duplicate scenarios with synthetic data before any live pilot.
 6. Rehearse disabling server flag first, removing UI flag and rebuilding, restoring prior assistant package and checking legacy flows. Preserve the journal and matching guards. Flag rollback does not remove SQL triggers. Never drop financial history to roll back. Require explicit go-live review.
 
-## Remaining release work
+## Review evidence and limits
 
-Full checkout CI, browser and assistant scenario evaluation, opening reconciliation and recovery rehearsal are pending. Manual matching, full-item barter, cash-only commission rules and project aggregate read grants limit pilot scope. Complete cheque lifecycle, multi-invoice allocation, commission adjustments, historical migration previews, bounded ledger queries and large-book tests before general rollout.
+- Five scoped suites, 50 passing tests against a disposable PostgreSQL instance. Includes cleared and uncleared cheque returns, commission reversal, role denial, confirmation recovery, stale evidence, opening coverage, historical commission cutoffs, payment pagination, and flag disable/re-enable.
+- TypeScript checked on the finance dependency graph. Chromium with simulated API responses at widths 390 and 1440 covered masking, account preview and submit, book isolation and read-only combined mode. MCP tests use real JSON-RPC requests against a disposable database.
+- For a returned cheque the owner selects bounce in the web app, specifies payment ID, exact amount and reason, and supplies the original link ID if settled. The preview must match the source. On confirmation, the transaction voids the CRM payment and reverses the linked entry, if any. Resolve dependent entries first. No bank action occurs.
+- For older cash receipts, post on the current open day. The source date determines rate eligibility. Review same-day opening evidence manually. Never count a covered payment twice. Reconcile only the explicitly selected payment in each preview.
+
+## Before deployment
+
+Run clean checkout CI, production build and live staging checks with the UI and assistant. Verify backups, opening evidence, rollback and the owner identity. Migration 0023 is pre-release. If applied from an earlier draft, recreate the disposable staging database from the baseline before testing. Do not edit an applied migration on production.
+
+The pilot uses owner-selected matching, full-item barter, cash-only commission rules and project aggregate read grants. Multi-invoice allocation, automatic historical conversion, large-book query optimization and multi-party commissions remain outside the pilot. Summaries read the full book. Do not enable for large books before load testing.
