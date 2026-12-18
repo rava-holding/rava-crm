@@ -4,7 +4,12 @@ import { Select } from "./Select";
 import { Loader } from "./Loader";
 import { JalaliDateInput } from "./JalaliDateInput";
 import { todayISO, toJalaliISO } from "@/lib/dates";
-import { captions, type Book, type Kind } from "@/lib/finance/model";
+import {
+  isPrincipal,
+  captions,
+  type Book,
+  type Kind,
+} from "@/lib/finance/model";
 import type { report } from "@/lib/finance/service";
 import { displayAmount, asRial, type Unit } from "@/lib/finance/currency";
 import {
@@ -158,14 +163,14 @@ export function FinanceSection({
   const targets = data.obligations.filter(
     (o) =>
       BigInt(o.remaining) > 0 &&
-      o.kind ===
-        (kind === "confirm"
-          ? "forecast"
-          : kind === "repay"
-            ? "loan"
+      (kind === "repay"
+        ? isPrincipal(o.kind)
+        : o.kind ===
+          (kind === "confirm"
+            ? "forecast"
             : kind === "pay"
               ? "bill"
-              : "claim"),
+              : "claim")),
   );
   async function send() {
     wait(true);
@@ -439,6 +444,13 @@ export function FinanceSection({
                       .map(([value, label]) => ({ value, label }))}
                   />
                 </label>
+                {show("openingDebt") && (
+                  <small>
+                    فقط مانده بدهی قبلی را وارد کنید. موجودی بانک و هزینه‌ها
+                    تغییر نمی‌کنند. برای تسویه از «بازپرداخت اصل قرض» استفاده
+                    کنید.
+                  </small>
+                )}
                 {field("title", kind === "reverse" ? "دلیل برگشت" : "عنوان")}
                 <label className="field">
                   تاریخ
@@ -476,7 +488,7 @@ export function FinanceSection({
                     )}
                   </label>
                 )}
-                {show("loan", "claim", "forecast", "bill") && (
+                {show("openingDebt", "loan", "claim", "forecast", "bill") && (
                   <label className="field">
                     سررسید
                     <JalaliDateInput
@@ -549,7 +561,22 @@ export function FinanceSection({
                   "receipt",
                   "barter",
                   "link",
-                ) && select("target", "تعهد مرتبط", targets)}
+                ) &&
+                  select(
+                    "target",
+                    "تعهد مرتبط",
+                    targets.map((o) => ({
+                      ...o,
+                      title: [
+                        o.title,
+                        o.party,
+                        displayAmount(o.remaining, unit),
+                        unit,
+                      ]
+                        .filter(Boolean)
+                        .join(" · "),
+                    })),
+                  )}
                 {show("grantRead", "revokeRead") &&
                   field("memberId", "شناسه عضو دارای دسترسی پروژه")}
                 {show("archive") &&
@@ -562,9 +589,10 @@ export function FinanceSection({
                   "loan",
                   "forecast",
                 ) && field("category", "دسته")}
+                {show("openingDebt") && field("party", "نام طلبکار (الزامی)")}
                 {show("claim", "bill", "loan", "forecast", "rule") &&
                   field("party", "طرف حساب")}
-                {show("claim", "bill", "loan", "forecast") &&
+                {show("openingDebt", "claim", "bill", "loan", "forecast") &&
                   field("followupId", "شناسه پیگیری اختیاری")}
                 {show("bounce") &&
                   field(
@@ -609,9 +637,23 @@ export function FinanceSection({
                     {toJalaliISO(String(preview.body.day))}
                   </p>
                 )}
+                {kind === "openingDebt" && (
+                  <p>
+                    طلبکار {fields.party} ·{" "}
+                    {fields.due ? toJalaliISO(fields.due) : "بدون سررسید"} ·
+                    بدون تغییر موجودی بانک و هزینه‌ها
+                  </p>
+                )}
                 {preview.lines.map((l, i) => (
                   <p key={i}>
-                    <bdi>{l.account}</bdi> · {label(l.amount)}
+                    <bdi>
+                      {kind === "openingDebt"
+                        ? l.account === "opening"
+                          ? "افتتاحیه"
+                          : "اصل بدهی"
+                        : l.account}
+                    </bdi>{" "}
+                    · {label(l.amount)}
                   </p>
                 ))}
                 <button disabled={busy} onClick={() => confirm(undefined)}>
