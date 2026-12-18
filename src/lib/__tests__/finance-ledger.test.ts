@@ -3,7 +3,7 @@ import { asStaff, db } from "@/db";
 import { companies, projects, staff, grants, payments } from "@/db/schema";
 import { sql } from "drizzle-orm";
 import { allowedTotals, write, report } from "@/lib/finance/service";
-import { todayISO } from "@/lib/dates";
+import { todayISO, addDaysISO } from "@/lib/dates";
 import { POST } from "@/app/api/mcp/route";
 import { GET } from "@/app/api/finance/route";
 import { NextRequest } from "next/server";
@@ -318,4 +318,162 @@ it("versions a commission rate with explicit predecessor and preserves accrued f
   await expect(
     owner(() => write(payload("rule", { projectId, target, rate: 3000 }))),
   ).rejects.toThrow();
+});
+
+it.each([true, false])(
+  "voids a bounced cheque atomically, cleared=%s",
+  async (cleared) => {
+    const [co] = await db
+      .insert(companies)
+      .values({ name: crypto.randomUUID() })
+      .returning();
+    const [pr] = await db
+      .insert(projects)
+      .values({ companyId: co.id, name: "test", client: "test" })
+      .returning();
+    const projectId = pr.id,
+      to = await post("account");
+    const [pay] = await db
+      .insert(payments)
+      .values({
+        companyId: co.id,
+        projectId,
+        method: "چک",
+        amount: 2000,
+        paidOn: todayISO(),
+      })
+      .returning();
+    await post("rule", { projectId, rate: 2000 });
+    const claim = await post("claim", { projectId, amount: "2000" });
+    const args = { paymentId: pay.id, amount: "2000" };
+    const target = cleared
+      ? await post("link", {
+          ...args,
+          projectId,
+          to,
+          target: claim,
+          reference: crypto.randomUUID(),
+        })
+      : undefined;
+    const request = payload("bounce", { ...args, target });
+    expect((await rpc("finance_post", request)).isError).toBe(true);
+    const preview = await owner(() => write(request));
+    expect((await owner(() => report("BUSINESS"))).cash).toBe(
+      cleared ? "2000" : "0",
+    );
+    const commit = { ...request, confirm_token: preview.confirm_token };
+    const result = await owner(() => write(commit));
+    expect(result.status).toBe("posted");
+    expect((await owner(() => write(commit))).replayed).toBe(true);
+    const data = await owner(() => report("BUSINESS"));
+    expect(data).toMatchObject({
+      cash: "0",
+      receivable: "2000",
+      commissionDue: "0",
+    });
+    expect(data.pending.some((p) => p.id === pay.id)).toBe(false);
+    await expect(
+      owner(() => write(payload("reverse", { target: result.id }))),
+    ).rejects.toThrow();
+    await expect(owner(() => write(payload("bounce", args)))).rejects.toThrow();
+  },
+);
+
+it("pages older unlinked payments without adding to cash", async () => {
+  const [co] = await db
+    .insert(companies)
+    .values({ name: crypto.randomUUID() })
+    .returning();
+  const rows = await db
+    .insert(payments)
+    .values(
+      Array.from({ length: 53 }, () => ({
+        companyId: co.id,
+        amount: 10,
+        paidOn: todayISO(),
+      })),
+    )
+    .returning();
+  const first = await owner(() => report("BUSINESS"));
+  expect(first.pending.length).toBe(50);
+  const next = await owner(() =>
+    report("BUSINESS", undefined, undefined, first.nextPending!),
+  );
+  expect(next.pending[0].id).toBe(rows[2].id);
+  expect(next.cash).toBe("0");
+  expect(
+    (
+      await rpc("finance_summary", {
+        book: "BUSINESS",
+        pendingBefore: first.nextPending,
+      })
+    ).json,
+  ).toMatchObject({ pending: next.pending });
+  expect((await owner(() => report("PERSONAL"))).pending).toEqual([]);
+});
+
+it("matches old cash by settlement day, keeps opening coverage neutral and restores flags", async () => {
+  const [co] = await db
+    .insert(companies)
+    .values({ name: crypto.randomUUID() })
+    .returning();
+  const [pr] = await db
+    .insert(projects)
+    .values({ companyId: co.id, name: "test", client: "test" })
+    .returning();
+  const projectId = pr.id;
+  const [early, later] = await db
+    .insert(payments)
+    .values(
+      [-5, -2].map((d) => ({
+        companyId: co.id,
+        projectId,
+        amount: 500,
+        paidOn: addDaysISO(d),
+      })),
+    )
+    .returning();
+  const to = await post("account", { day: addDaysISO(-4) });
+  await post("opening", { to, amount: "1000", day: addDaysISO(-4) });
+  await post("rule", { projectId, rate: 2000 });
+  const args = { to, amount: "500", projectId, paymentId: early.id };
+  await expect(owner(() => write(payload("link", args)))).rejects.toThrow();
+  await post("covered", args);
+  await post("link", { ...args, paymentId: later.id });
+  expect(await owner(() => report("BUSINESS"))).toMatchObject({
+    cash: "1500",
+    commissionDue: "0",
+  });
+  vi.stubEnv("RAVA_FINANCE", "0");
+  expect((await rpc("finance_summary", { book: "BUSINESS" })).isError).toBe(
+    true,
+  );
+  vi.stubEnv("RAVA_FINANCE", "1");
+  expect((await owner(() => report("BUSINESS"))).cash).toBe("1500");
+});
+
+it("recovers a lost MCP confirmation and rejects ambiguous amounts", async () => {
+  const args = payload("account", { book: "PERSONAL" });
+  const preview = (await rpc("finance_post", args)).json as {
+    confirm_token: string;
+  };
+  await rpc("finance_post", { ...args, confirm_token: preview.confirm_token });
+  const lookup = await rpc("finance_lookup_request", {
+    book: "PERSONAL",
+    key: args.key,
+  });
+  expect(lookup.json).toMatchObject({ status: "posted", kind: "account" });
+  expect(
+    (await rpc("finance_lookup_request", { book: "BUSINESS", key: args.key }))
+      .json,
+  ).toMatchObject({ status: "not_found" });
+  expect(
+    (
+      await rpc(
+        "finance_post",
+        payload("income", { amount: "پنج میلیون", to: 1 }),
+      )
+    ).isError,
+  ).toBe(true);
+  expect((await owner(() => report("PERSONAL"))).entries.length).toBe(1);
 });
