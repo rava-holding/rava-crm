@@ -66,9 +66,17 @@ function access() {
 export function capabilities() {
   return {
     version: 1,
+    canVoidCheque:
+      actor()?.source === "web" &&
+      actor()?.id === 1 &&
+      process.env.RAVA_FINANCE === "1",
     enabled: actor()?.id === 1 && process.env.RAVA_FINANCE === "1",
     currency: "IRR",
-    actions: captions,
+    actions: Object.fromEntries(
+      Object.entries(captions).filter(
+        ([k]) => k !== "bounce" || actor()?.source === "web",
+      ),
+    ),
   };
 }
 async function read(book: Book) {
@@ -87,7 +95,12 @@ async function read(book: Book) {
     .orderBy(financeEvents.id);
   return rows as EventRow[];
 }
-export async function report(book: Book, asOf?: string, before?: number) {
+export async function report(
+  book: Book,
+  asOf?: string,
+  before?: number,
+  pendingBefore?: number,
+) {
   access();
   const today = asOf ? normalizeDate(asOf) : todayISO();
   check(today && today <= todayISO(), "تاریخ گزارش معتبر نیست");
@@ -96,7 +109,7 @@ export async function report(book: Book, asOf?: string, before?: number) {
     book === "BUSINESS" && !before && !asOf
       ? ((
           await db.execute(
-            sql`select p.id,p.amount::text as amount,p.project_id as project,p.paid_on as day,p.method from payments p where p.deleted_at is null and not exists(select 1 from finance_events e where e.source_key='payments:'||p.id and not exists(select 1 from finance_events r where r.reversal_of=e.id)) order by p.id desc limit 51`,
+            sql`select p.id,p.amount::text as amount,p.project_id as project,p.paid_on as day,p.method from payments p where p.deleted_at is null and p.id < ${pendingBefore ?? 2147483648}::bigint and not exists(select 1 from finance_events e where e.source_key='payments:'||p.id and not exists(select 1 from finance_events r where r.reversal_of=e.id)) order by p.id desc limit 51`,
           )
         ).rows as {
           id: number;
@@ -107,7 +120,8 @@ export async function report(book: Book, asOf?: string, before?: number) {
         }[])
       : [];
   return {
-    pending,
+    pending: pending.slice(0, 50),
+    nextPending: pending.length > 50 ? pending[49].id : null,
     book,
     asOf: today,
     currency: "IRR",
@@ -268,7 +282,10 @@ export async function write(raw: unknown) {
     v.companyId = pr.companyId ?? undefined;
   }
   check(
-    !values.paymentId || kind === "link" || kind === "covered",
+    !values.paymentId ||
+      kind === "bounce" ||
+      kind === "link" ||
+      kind === "covered",
     "شناسه پرداخت فقط برای تطبیق است",
   );
   check(!values.itemId || kind === "barter", "شناسه تهاتر نامعتبر است");
@@ -330,7 +347,13 @@ export async function write(raw: unknown) {
         state.accounts.some((a) => a.id === target && a.balance === "0"),
       "مانده حساب باید صفر باشد",
     );
-  if (target && kind !== "reverse" && kind !== "archive" && kind !== "rule") {
+  if (
+    target &&
+    kind !== "bounce" &&
+    kind !== "reverse" &&
+    kind !== "archive" &&
+    kind !== "rule"
+  ) {
     const o = state.obligations.find((x) => x.id === target);
     check(
       o && p === o.projectId && BigInt(o.remaining) >= n,
@@ -395,6 +418,7 @@ export async function write(raw: unknown) {
     check(!p, "از مسیر وصول مشتری استفاده کنید");
     line(cash(to), "income");
   }
+  let matchedItem: typeof receivedItems.$inferSelect | undefined;
   if (kind === "barter") {
     check(p && values.itemId, "پروژه و شناسه تهاتر لازم است");
     const [item] = await db
@@ -415,6 +439,7 @@ export async function write(raw: unknown) {
         BigInt(item.quantity) * BigInt(item.unitPrice) === n,
       "تهاتر معتبر نیست",
     );
+    matchedItem = item;
     source = "received_items:" + item.id;
     line("goods", "barter:" + p);
   }
@@ -458,6 +483,7 @@ export async function write(raw: unknown) {
       "وصول یا مانده افتتاحیه تطبیق ندارد",
     );
     matchedPayment = pay;
+    v.settlementDay = pay.paidOn;
     source = "payments:" + pay.id;
   }
   if (kind === "receipt" || kind === "link") {
@@ -487,7 +513,7 @@ export async function write(raw: unknown) {
           pay.companyId === v.companyId &&
           (pay.method === "چک"
             ? !!v.reference && pay.paidOn <= day
-            : !v.reference && pay.paidOn === day) &&
+            : !v.reference && pay.paidOn <= day) &&
           BigInt(pay.amount) === n &&
           (!original?.payload.invoiceId ||
             pay.invoiceId === original.payload.invoiceId),
@@ -504,6 +530,20 @@ export async function write(raw: unknown) {
         "تعهد مرتبط با فاکتور را انتخاب کنید",
       );
       matchedPayment = pay;
+      v.settlementDay = pay.method === "چک" ? day : pay.paidOn;
+      check(
+        !state.closed || v.settlementDay > state.closed,
+        "وصول در دوره بسته است",
+      );
+      check(
+        !live.some(
+          (e) =>
+            e.kind === "opening" &&
+            e.payload.to === to &&
+            e.day > v.settlementDay!,
+        ),
+        "وصول پیش از افتتاحیه است. پوشش در مانده افتتاحیه را بررسی کنید",
+      );
       if (pay.method === "چک") {
         check(
           v.reference !== pay.reference,
@@ -549,14 +589,14 @@ export async function write(raw: unknown) {
       .reverse();
     const effective = (date: string, id: number) =>
       rules.find((r) => r.day <= date && r.id < id);
-    const rule = effective(day, Infinity);
+    const rule = effective(v.settlementDay ?? day, Infinity);
     if (rule) {
       const total = live
         .filter(
           (e) =>
             e.payload.projectId === p &&
             ["link", "receipt"].includes(e.kind) &&
-            effective(e.day, e.id)?.id === rule.id,
+            effective(e.payload.settlementDay ?? e.day, e.id)?.id === rule.id,
         )
         .reduce((a, e) => a + BigInt(e.payload.amount), zero);
       const accrued = (x: bigint) =>
@@ -579,7 +619,33 @@ export async function write(raw: unknown) {
     if (kind === "commission") line("owed:" + p, cash(from));
     else line("advance:" + p, "revenue:" + p);
   }
-  if (kind === "reverse") {
+  if (kind === "bounce") {
+    check(
+      biz && values.paymentId && actor()?.source === "web",
+      "برگشت چک فقط از وب دفتر کاری مجاز است",
+    );
+    const [pay] = await db
+      .select()
+      .from(payments)
+      .where(and(eq(payments.id, values.paymentId), isNull(payments.deletedAt)))
+      .for("update");
+    check(
+      pay &&
+        pay.method === "چک" &&
+        pay.paidOn <= day &&
+        BigInt(pay.amount) === n,
+      "چک یا مبلغ نامعتبر است",
+    );
+    const link = live.find(
+      (e) => e.kind === "link" && e.payload.paymentId === pay.id,
+    );
+    check(link?.id === target, "شماره سند وصول چک را بررسی کنید");
+    matchedPayment = pay;
+    v.projectId = pay.projectId ?? undefined;
+    v.invoiceId = pay.invoiceId ?? undefined;
+    v.companyId = pay.companyId;
+  }
+  if (kind === "reverse" || (kind === "bounce" && target)) {
     if (original?.kind === "opening")
       check(
         !live.some(
@@ -592,7 +658,9 @@ export async function write(raw: unknown) {
     check(
       original &&
         (!original.payload.pair || biz) &&
-        !["close", "grantRead", "revokeRead"].includes(original.kind) &&
+        !["bounce", "close", "grantRead", "revokeRead"].includes(
+          original.kind,
+        ) &&
         !pair,
       "برگشت مجاز نیست",
     );
@@ -672,6 +740,7 @@ export async function write(raw: unknown) {
     key,
     digest,
     matchedPayment,
+    matchedItem,
     last: rows.at(-1)?.id ?? 0,
     other: other.at(-1)?.id ?? 0,
     legs,
@@ -680,7 +749,7 @@ export async function write(raw: unknown) {
   if (!confirm_token)
     return {
       status: "preview",
-      reverses: kind === "reverse" ? original?.payload : undefined,
+      reverses: rev ? original?.payload : undefined,
       kind,
       book,
       day,
@@ -725,6 +794,7 @@ export async function write(raw: unknown) {
     original.payload.paymentId
   )
     await remove("payment", original.payload.paymentId);
+  if (kind === "bounce") await remove("payment", values.paymentId!);
   if (pairedReverse) {
     const [mate] = await db
       .select()
