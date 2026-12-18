@@ -21,6 +21,7 @@ import { ComboInput, Select } from "@/components/Select";
 import { CompanyReportsPage } from "@/components/CompanyReportsPage";
 import { ReportModal } from "@/components/ReportModal";
 import { TagInput } from "@/components/TagInput";
+import { FinanceSection, ScopedFinance } from "@/components/FinanceSection";
 import { AccountingSection, CompanyAccountPanel, ContractPanel, ReceivedPanel, useAccounting } from "@/components/AccountingSection";
 import type { AccountingData } from "@/components/accounting-types";
 import type { ClientUser, ReportApproval, ReportComment, ReportEmail, TimeEntry } from "@/components/portal-types";
@@ -44,7 +45,7 @@ type TimeMeta = { months: string[]; people: string[]; tags: string[] };
 type FollowupComment = { authorId?:number|null; id: number; followupId: number; body: string; createdAt: string };
 type NoteCategoryRow = { id: number; name: string };
 type Data = { team?: TeamInfo; followupComments: FollowupComment[]; followupRecurrences: FollowupRecurrence[]; personalCategories: PersonalCategoryRow[]; noteCategories: NoteCategoryRow[]; workspaceNotes: WorkspaceNoteRow[]; companies: Company[]; projects: Project[]; contacts: Contact[]; followups: Followup[]; files: StoredFile[]; timeEntries: TimeEntry[]; timeMeta: TimeMeta; clientUsers: ClientUser[]; reportComments: ReportComment[]; reportApprovals: ReportApproval[]; reportEmails: ReportEmail[]; mailConfigured: boolean } & AccountingData;
-type Section = "projects" | "companies" | "followups" | "notes" | "hours" | "accounting" | "contacts" | "mcp" | "team";
+type Section = "projects" | "companies" | "followups" | "notes" | "hours" | "finance" | "accounting" | "contacts" | "mcp" | "team";
 type Modal = "time" | "clientUser" | "company" | "project" | "contact" | "activity" | "followup" | "file" | null;
 type FollowupRecurrence = { id: number; templateFollowupId: number; freq: string; interval: number; byWeekday: number[]; byJalaliDay: number; until: string; lastExpandedOn: string };
 type PersonalCategoryRow = { id: number; name: string };
@@ -55,7 +56,7 @@ const taskWorkspace = (t: Followup) => (t.workspaceType ?? WORKSPACE_BUSINESS) a
 const isBiz = (t: Followup) => taskWorkspace(t) === WORKSPACE_BUSINESS;
 
 // The current page lives in the URL hash (#/projects/3) so refresh, back/forward and shared links keep the place.
-const SECTIONS: Section[] = ["projects", "companies", "followups", "notes", "hours", "accounting", "contacts", "mcp", "team"];
+const SECTIONS: Section[] = ["projects", "companies", "followups", "notes", "hours", "finance", "accounting", "contacts", "mcp", "team"];
 function parseHash(hash: string): { section: Section; id: number | null; sub: string } {
   const [, name, rawId, sub = ""] = hash.replace(/^#/, "").split("/");
   const section = SECTIONS.find(x => x === name) ?? "followups";
@@ -369,11 +370,12 @@ export default function HomePage() {
     { key: "projects" as Section, label: "پروژه‌ها", icon: FolderKanban, count: data.projects.length },
     { key: "companies" as Section, label: "شرکت‌ها", icon: Building2, count: data.companies.length },
     { key: "hours" as Section, label: "ساعت‌ها", icon: Clock3 },
+    { key: "finance" as Section, label: "مدیریت مالی", icon: Receipt },
     { key: "accounting" as Section, label: "حساب‌ها", icon: Receipt },
     { key: "contacts" as Section, label: "مخاطبین", icon: UsersRound },
     { key: "team" as Section, label:"کاربران و نقش‌ها", icon: UsersRound },
     { key: "mcp" as Section, label: "MCP", icon: PlugZap },
-  ].filter(item=>item.key==="team"?team?.manage:item.key==="accounting"?hasModule("finance")||hasModule("contracts"):item.key==="hours"?hasModule("time"):["contacts","companies","projects"].includes(item.key)?hasModule(item.key):true);
+  ].filter(item=>item.key==="finance"?!!team&&process.env.NEXT_PUBLIC_RAVA_FINANCE==="1":item.key==="team"?team?.manage:item.key==="accounting"?hasModule("finance")||hasModule("contracts"):item.key==="hours"?hasModule("time"):["contacts","companies","projects"].includes(item.key)?hasModule(item.key):true);
 
   function ProjectCard({ project }: { project: Project }) {
     const pending = projectTasks(project.id).filter(t => !t.isDone).length;
@@ -702,7 +704,7 @@ export default function HomePage() {
             </div>
           </div>
           <TaskSheet can={taskPermission} quickAdd={allowed("tasks.create")} members={members} userId={team?.me.id} mode={workspace === WORKSPACE_PERSONAL ? "personal" : workspace === WORKSPACE_ALL ? "all" : "business"} tasks={workspace === WORKSPACE_PERSONAL ? personalFollowups : workspace === WORKSPACE_ALL ? allFollowups : businessFollowups} projects={data.projects} companies={data.companies} comments={data.followupComments} personalCategoryNames={personalCategoryNames} act={action} onEdit={editFollowup} onRemove={t => void remove("followup", t.id, t.title)} onOpenProject={viewProject} />
-        </> : section === "accounting" ? <AccountingSection data={data} companies={data.companies} api={acc} />
+        </> : section === "finance" ? team?.me.id===1 ? <FinanceSection key={workspace} workspace={workspace} projects={data.projects} onSaved={()=>void load()} /> : <ScopedFinance /> : section === "accounting" ? <AccountingSection data={data} companies={data.companies} api={acc} />
         : section === "hours" ? <HoursSection entries={data.timeEntries} months={data.timeMeta.months} people={data.timeMeta.people} tags={data.timeMeta.tags} refreshKey={data} companies={data.companies} onAdd={() => newTime()} onEdit={editTime} onDelete={e => void remove("timeEntry", e.id, `${e.person} · ${formatDate(e.workDate)}`)} />
         : section === "team" && team ? <TeamPanel team={team} projects={data.projects} companies={data.companies} reload={load}/>
         : section === "mcp" ? <McpSection onCopied={setToast} />
@@ -975,3 +977,4 @@ function EmptyState({ icon: Icon, title, text, action }: { icon: typeof FolderKa
     {action}
   </div>;
 }
+

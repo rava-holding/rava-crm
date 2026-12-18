@@ -6,7 +6,6 @@ import { remove } from "@/lib/crm";
 import { invoiceTotals } from "@/lib/money";
 
 const million = 10_000_000; // IRR per million tomans
-const target = process.env.FINANCE_TARGET === "1"; // run separately before package 04
 
 // Use the real staff scope; rollback even a successful test, including seller data.
 async function fixture(check: (companyId: number) => Promise<void>) {
@@ -70,8 +69,7 @@ it("F09 measures cross-invoice netting against the individual open balance", () 
   await accounting.recordPayment({ invoiceId: first.id, amount: 120 * million });
   const open = (await accounting.getInvoice(second.id)).totals.remaining;
   expect(open).toBe(30 * million);
-  // Characterization only. Replace with equality in package 04.
-  expect(open - (await accounting.balances(companyId))[0].dueNow).toBe(target ? 0 : 20 * million);
+  expect(open - (await accounting.balances(companyId))[0].dueNow).toBe(0);
 }));
 
 it("F10 characterizes status after removing the only receipt", () => fixture(async companyId => {
@@ -83,6 +81,5 @@ it("F10 characterizes status after removing the only receipt", () => fixture(asy
   await accounting.afterPaymentDeleted(inv.id);
   const reopened = await accounting.getInvoice(inv.id);
   expect(reopened.totals.remaining).toBe(100 * million);
-  // Package 04 should instead require صادرشده.
-  expect(reopened.status).toBe(target ? "صادرشده" : "پرداخت‌شده");
+  expect(reopened.status).toBe("صادرشده");
 }));
