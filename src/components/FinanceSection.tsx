@@ -6,20 +6,50 @@ import { JalaliDateInput } from "./JalaliDateInput";
 import { todayISO, toJalaliISO } from "@/lib/dates";
 import { captions, type Book, type Kind } from "@/lib/finance/model";
 import type { report } from "@/lib/finance/service";
+import { displayAmount, asRial, type Unit } from "@/lib/finance/currency";
+import {
+  Wallet,
+  BriefcaseBusiness,
+  UserRound,
+  EyeOff,
+  Eye,
+} from "lucide-react";
 import "./finance.css";
 
 type Report = Awaited<ReturnType<typeof report>>;
 type Option = { id: number; title: string };
-const label = (s: string) => {
-  const n = BigInt(s);
+function UnitPicker({
+  unit,
+  change,
+  disabled = false,
+}: {
+  unit: Unit;
+  change: (next: Unit) => void;
+  disabled?: boolean;
+}) {
   return (
-    (n < 0 ? "−" : "") +
-    ((n < 0 ? -n : n) / BigInt(10)).toLocaleString("fa-IR") +
-    (n % BigInt(10)
-      ? "٫" + Number((n < 0 ? -n : n) % BigInt(10)).toLocaleString("fa-IR")
-      : "")
+    <div className="fin-unit" role="group" aria-label="واحد مبلغ">
+      {(["تومان", "ریال"] as const).map((u) => (
+        <button
+          type="button"
+          disabled={disabled}
+          key={u}
+          aria-pressed={unit === u}
+          onClick={() => change(u)}
+        >
+          {u}
+        </button>
+      ))}
+    </div>
   );
-};
+}
+function renderMoney(rial: string, unit: Unit) {
+  return (
+    <span className="fin-money">
+      <bdi dir="ltr">{displayAmount(rial, unit)}</bdi> <small>{unit}</small>
+    </span>
+  );
+}
 const digits = (s: string) =>
   s
     .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
@@ -52,6 +82,8 @@ export function FinanceSection({
   const all = workspace === "ALL",
     personal = workspace === "PERSONAL";
   const book = personal ? "PERSONAL" : "BUSINESS";
+  const [unit, setUnit] = useState<Unit>("تومان");
+  const label = (s: string) => renderMoney(s, unit);
   const [masked, hide] = useState(false);
   const [data, set] = useState<Report>(),
     [other, setOther] = useState<Report>(),
@@ -147,10 +179,14 @@ export function FinanceSection({
         for (const [k, v] of Object.entries(fields)) {
           if (!v.trim()) continue;
           if (k === "amount") {
-            const n = digits(v);
-            if (!/^\d+$/.test(n))
-              throw Error("مبلغ را به تومان کامل وارد کنید");
-            body.amount = String(BigInt(n) * BigInt(10));
+            const n = asRial(v, unit);
+            if (!n || n === "0")
+              throw Error(
+                unit === "تومان"
+                  ? "مبلغ مثبت با حداکثر یک رقم اعشار وارد کنید"
+                  : "مبلغ ریالی باید عدد صحیح مثبت باشد",
+              );
+            body.amount = n;
           } else
             body[k] = [
               "title",
@@ -200,67 +236,128 @@ export function FinanceSection({
       wait(false);
     }
   }
+  function changeUnit(next: Unit) {
+    if (next === unit || preview || busy) return;
+    if (fields.amount?.trim()) {
+      const n = asRial(fields.amount, unit);
+      if (!n) {
+        fail("ابتدا مبلغ را اصلاح یا پاک کنید");
+        return;
+      }
+      change("amount", displayAmount(n, next));
+    }
+    setUnit(next);
+  }
   function overview(d: Report) {
     const rows = [
-      ["نقد", d.cash],
+      ["نقدینگی آزاد", d.free],
+      ["موجودی نقد", d.cash],
       ["مطالبات قطعی", d.receivable],
-      ["ورودی احتمالی", d.forecast],
       ["بدهی و وام", d.payable],
-      ["سهم پرداخت‌نشده", d.commissionDue],
-      ["پس از همه تعهدات", d.free],
+      ["کمیسیون پرداخت‌نشده", d.commissionDue],
+      ["ورودی احتمالی", d.forecast],
     ];
     return (
-      <article>
-        <h2>
-          {d.book === "PERSONAL" ? "شخصی" : "کاری"} · {toJalaliISO(d.asOf)}
-        </h2>
-        <div className="fin-grid">
+      <article className="fin-book">
+        <div className="fin-head">
+          <h2>
+            {d.book === "PERSONAL" ? (
+              <>
+                <UserRound size={19} />
+                دفتر شخصی
+              </>
+            ) : (
+              <>
+                <BriefcaseBusiness size={19} />
+                دفتر کاری
+              </>
+            )}
+          </h2>
+          <small>
+            <bdi dir="ltr">{toJalaliISO(d.asOf)}</bdi>
+          </small>
+        </div>
+        <div className="fin-cards">
           {rows.map(([name, value]) => (
             <div key={name}>
-              <small>{name}</small>
-              <strong>{label(value)}</strong>
+              <span>{name}</span>
+              <strong className={BigInt(value) < 0 ? "fin-negative" : ""}>
+                {label(value)}
+              </strong>
             </div>
           ))}
         </div>
-        {d.plan.map((x) => (
-          <p key={x.days}>
-            {x.days} روز آینده · پایه {label(x.base)} · بدون وصول{" "}
-            {label(x.stress)}{" "}
-            {x.shortage && " · اولین کسری " + toJalaliISO(x.shortage)}
-          </p>
-        ))}
-        <small>
-          فقط تعهدهای تاریخ‌دار و ذخیره کمیسیون در پیش‌بینی لحاظ می‌شوند. وصول
-          احتمالی یا معوق در پایه نیست.
-        </small>
         {d.accounts.map((a) => (
-          <p key={a.id}>
-            {a.title} · {label(a.balance)}
-          </p>
+          <div className="fin-account" key={a.id}>
+            <span>
+              <Wallet size={16} />
+              {a.title}
+            </span>
+            {label(a.balance)}
+          </div>
         ))}
+        {d.plan.length > 0 && (
+          <>
+            <h3>پیش‌بینی نقدینگی</h3>
+            <div className="fin-plan">
+              {d.plan.map((x) => (
+                <div key={x.days}>
+                  <b>{x.days.toLocaleString("fa-IR")} روز آینده</b>
+                  <div>با وصول طبق برنامه {label(x.base)}</div>
+                  <div>بدون وصول {label(x.stress)}</div>
+                  {x.shortage && (
+                    <small>اولین کسری {toJalaliISO(x.shortage)}</small>
+                  )}
+                </div>
+              ))}
+            </div>
+            <small>
+              پیش‌بینی بر اساس تعهدات تاریخ‌دار و ذخیره کمیسیون است. مبالغ
+              احتمالی و مطالبات معوق در وصول برنامه‌ریزی‌شده لحاظ نشده‌اند.
+            </small>
+          </>
+        )}
       </article>
     );
   }
   if (masked)
     return (
       <section className="finance-page">
-        <button onClick={() => hide(false)}>نمایش اطلاعات مالی</button>
+        <button className="fin-hide" onClick={() => hide(false)}>
+          <Eye size={16} />
+          نمایش اطلاعات مالی
+        </button>
       </section>
     );
   return (
     <section className="finance-page" dir="rtl">
-      <h1>مدیریت مالی</h1>
-      <button onClick={() => hide(true)}>پنهان کردن اطلاعات</button>
-      <p>مبلغ‌ها به تومان · دفتر داخلی مالک</p>
+      <div className="fin-head">
+        <h1>مدیریت مالی</h1>
+        <div className="fin-tools">
+          <UnitPicker
+            unit={unit}
+            change={changeUnit}
+            disabled={busy || !!preview}
+          />
+          <button className="fin-hide" onClick={() => hide(true)}>
+            <EyeOff size={16} />
+            پنهان کردن اطلاعات
+          </button>
+        </div>
+      </div>
       {all && other && (
-        <article>
-          <h2>
-            نقد دو دفتر ·{" "}
-            {label(String(BigInt(data.cash) + BigInt(other.cash)))}
-          </h2>
-          <p>برای ثبت، فضای شخصی یا کاری را انتخاب کنید.</p>
+        <>
+          <div className="fin-total">
+            <div>
+              <span>مجموع نقد دو دفتر</span>
+              <strong>
+                {label(String(BigInt(data.cash) + BigInt(other.cash)))}
+              </strong>
+            </div>
+            <small>برای ثبت سند، فضای شخصی یا کاری را انتخاب کنید.</small>
+          </div>
           {overview(other)}
-        </article>
+        </>
       )}
       {overview(data)}
       {!all && data.pending.length > 0 && (
@@ -359,7 +456,26 @@ export function FinanceSection({
                   "close",
                   "reverse",
                   "confirm",
-                ) && field("amount", "مبلغ به تومان")}
+                ) && (
+                  <label className="field">
+                    مبلغ به {unit}
+                    <input
+                      dir="ltr"
+                      inputMode={unit === "تومان" ? "decimal" : "numeric"}
+                      value={fields.amount ?? ""}
+                      onChange={(e) => change("amount", e.target.value)}
+                    />
+                    {fields.amount && asRial(fields.amount, unit) && (
+                      <small>
+                        معادل{" "}
+                        {renderMoney(
+                          asRial(fields.amount, unit)!,
+                          unit === "تومان" ? "ریال" : "تومان",
+                        )}
+                      </small>
+                    )}
+                  </label>
+                )}
                 {show("loan", "claim", "forecast", "bill") && (
                   <label className="field">
                     سررسید
@@ -478,8 +594,8 @@ export function FinanceSection({
               <div>
                 <p>
                   پیش‌نمایش {captions[kind]} · {fields.title}{" "}
-                  {fields.amount && " · " + fields.amount + " تومان"}{" "}
-                  {preview.fee && " · سهم معرف " + label(preview.fee)}
+                  {fields.amount && label(String(preview.body.amount))}{" "}
+                  {preview.fee && <> · سهم معرف {label(preview.fee)}</>}
                 </p>
                 {kind === "bounce" && (
                   <p role="alert">
@@ -558,7 +674,7 @@ export function FinanceSection({
                 setTimeout(() => URL.revokeObjectURL(url), 1000);
               }}
             >
-              خروجی خصوصی نمای فعلی و سندهای بارگذاری‌شده
+              خروجی خصوصی نمای فعلی و سندهای بارگذاری‌شده (ریال)
             </button>
             {data.entries.map((e) => (
               <details key={e.id}>
@@ -616,6 +732,8 @@ export function FinanceSection({
 }
 
 export function ScopedFinance() {
+  const [unit, setUnit] = useState<Unit>("تومان");
+  const label = (s: string) => renderMoney(s, unit);
   const [rows, set] =
     useState<{ project_id: number; cost: string; revenue: string }[]>();
   const [failed, fail] = useState(false);
@@ -638,7 +756,10 @@ export function ScopedFinance() {
   if (!rows) return <Loader />;
   return (
     <div className="finance-page">
-      <h1>گزارش مجاز پروژه‌ها · تومان</h1>
+      <div className="fin-head">
+        <h1>گزارش مجاز پروژه‌ها</h1>
+        <UnitPicker unit={unit} change={setUnit} />
+      </div>
       {!rows.length && <p>گزارشی به شما اختصاص داده نشده است.</p>}
       {rows.map((r) => (
         <article key={r.project_id}>
