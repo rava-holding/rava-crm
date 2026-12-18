@@ -1,6 +1,6 @@
 import { beforeEach, afterEach, it, expect, vi } from "vitest";
 import { asStaff, db } from "@/db";
-import { companies, projects, staff, grants } from "@/db/schema";
+import { companies, projects, staff, grants, payments } from "@/db/schema";
 import { sql } from "drizzle-orm";
 import { allowedTotals, write, report } from "@/lib/finance/service";
 import { todayISO } from "@/lib/dates";
@@ -239,4 +239,83 @@ it("prevents concurrent replay and restores the obligation on receipt reversal",
     cash: "0",
     receivable: "200",
   });
+});
+
+it("requires explicit cheque settlement, binds the preview and prevents duplicate cash", async () => {
+  const [co] = await db
+    .insert(companies)
+    .values({ name: crypto.randomUUID() })
+    .returning();
+  const [pr] = await db
+    .insert(projects)
+    .values({ name: "test", client: "test", companyId: co.id })
+    .returning();
+  const projectId = pr.id,
+    to = await post("account");
+  const [pay] = await db
+    .insert(payments)
+    .values({
+      companyId: co.id,
+      projectId,
+      method: "چک",
+      amount: 1500,
+      reference: "CHK",
+      paidOn: todayISO(),
+    })
+    .returning();
+  const args = { projectId, to, amount: "1500", paymentId: pay.id };
+  await expect(owner(() => write(payload("link", args)))).rejects.toThrow();
+  await expect(
+    owner(() => write(payload("link", { ...args, reference: "CHK" }))),
+  ).rejects.toThrow();
+  expect((await owner(() => report("BUSINESS"))).cash).toBe("0");
+  const reference = crypto.randomUUID();
+  const input = payload("link", { ...args, reference });
+  const preview = await owner(() => write(input));
+  await db.execute(
+    sql`update payments set reference='REVISED' where id=${pay.id}`,
+  );
+  await expect(
+    owner(() => write({ ...input, confirm_token: preview.confirm_token })),
+  ).rejects.toThrow();
+  const id = await post("link", { ...args, reference });
+  expect((await owner(() => report("BUSINESS"))).cash).toBe("1500");
+  await expect(
+    owner(() =>
+      write(payload("receipt", { projectId, to, amount: "1500", reference })),
+    ),
+  ).rejects.toThrow();
+  await post("reverse", { target: id });
+  expect((await owner(() => report("BUSINESS"))).cash).toBe("0");
+});
+
+it("versions a commission rate with explicit predecessor and preserves accrued fees", async () => {
+  const [co] = await db
+    .insert(companies)
+    .values({ name: crypto.randomUUID() })
+    .returning();
+  const [pr] = await db
+    .insert(projects)
+    .values({ name: "test", client: "test", companyId: co.id })
+    .returning();
+  const projectId = pr.id,
+    to = await post("account");
+  const target = await post("rule", { projectId, rate: 1000 });
+  const receive = () =>
+    post("receipt", {
+      projectId,
+      to,
+      amount: "1000",
+      reference: crypto.randomUUID(),
+    });
+  await receive();
+  await expect(
+    owner(() => write(payload("rule", { projectId, rate: 2000 }))),
+  ).rejects.toThrow();
+  await post("rule", { projectId, target, rate: 2000 });
+  await receive();
+  expect((await owner(() => report("BUSINESS"))).commissionDue).toBe("300");
+  await expect(
+    owner(() => write(payload("rule", { projectId, target, rate: 3000 }))),
+  ).rejects.toThrow();
 });
