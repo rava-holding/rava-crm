@@ -162,6 +162,13 @@
       "when": 1797418845086,
       "tag": "0022_received_returns",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1797583351781,
+      "tag": "0023_finance_ledger",
+      "breakpoints": true
     }
   ]
 }

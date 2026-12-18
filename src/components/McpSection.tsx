@@ -196,7 +196,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
     <div className="page-heading">
       <div>
         <div className="eyebrow"><span className="eyebrow-line" aria-hidden="true" />اتصال هوش مصنوعی</div>
-        <h1>MCP</h1>
+        <h1>MCP</h1><p>برای دفتر مالی ابتدا finance_capabilities را بررسی کن. نمونه درخواست از آوا «مانده نقد و تعهدهای ۳۰ روز آینده دفتر کاری را نشان بده». ثبت سند پس از پیش‌نمایش و تأیید انجام می‌شود.</p>
         <p>با این اتصال، Claude، ChatGPT یا Cursor پروژه‌ها، مخاطبین، یادداشت‌ها و پیگیری‌ها را می‌خوانند و ثبت می‌کنند.</p>
       </div>
       <div className="heading-actions">
@@ -295,3 +295,4 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
     </section>
   </>;
 }
+

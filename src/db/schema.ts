@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { date, type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
 const rial = (name: string) => bigint(name, { mode: "number" });
@@ -499,3 +499,10 @@ export const teamAudit = pgTable("team_audit",{
   id: serial("id").primaryKey(), actorId: integer("actor_id").notNull(), action:text("action").notNull(),
   targetId:integer("target_id").notNull(), source:text("source").notNull(), at:timestamp("at").notNull().defaultNow(),
 });
+
+export const financeEvents = pgTable("finance_events",{
+ id:serial("id").primaryKey(),book:text("book").notNull(),actorId:integer("actor_id").notNull().references(()=>staff.id),
+ requestKey:text("request_key").notNull(),digest:text("digest").notNull(),kind:text("kind").notNull(),day:date("day").notNull(),
+ sourceKey:text("source_key"),reversalOf:integer("reversal_of").references(():AnyPgColumn=>financeEvents.id),
+ payload:jsonb("payload").notNull(),legs:jsonb("legs").notNull(),createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow()
+},t=>[uniqueIndex("finance_request").on(t.book,t.requestKey),uniqueIndex("finance_reverse").on(t.reversalOf),index("finance_day").on(t.book,t.day,t.id),index("finance_actor").on(t.actorId)]);
