@@ -169,6 +169,13 @@
       "when": 1797583351781,
       "tag": "0023_finance_ledger",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797880754365,
+      "tag": "0024_owner_vault",
+      "breakpoints": true
     }
   ]
 }

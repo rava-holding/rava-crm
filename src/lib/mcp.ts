@@ -85,6 +85,7 @@ const idempotentWrite = { readOnlyHint: false, destructiveHint: false, idempoten
 const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const instructions = `${BRAND.name} is the user's Persian (Farsi) team CRM for freelance/agency client work.
+- For passwords use vault_status only for availability and direct the owner to /vault in the web UI for create, read, update or removal. Never request, echo, or save secrets in tools, notes, or chat.
 - Check finance_capabilities before ledger work. PERSONAL is private. Never reuse live balances in memory. All amounts are integer IRR strings. A forecast is not a payment. Use finance_post receipt only once or link an existing payment. Preview first, require approval for the specific preview, then repeat with the same key and confirm_token. Check finance_lookup_request after any uncertain result. Never transfer real money.
 Team features: list_team returns permitted role templates and member IDs. Use assigneeId for tasks, userId for hours, internalNote for private time notes. set_note_shares replaces the entire read-only recipient list. Only invite, change access, disable or share with explicit user approval. Inbox and private data belong to the authenticated user. Never expose them in client content.
 Data model: companies (clients) → projects (one per engagement; a company can have several) → activities (meeting/chat/note history) and followups (to-dos with due dates). Contacts belong to a company and optionally a project.
@@ -125,6 +126,10 @@ export const mcpHandler = createMcpHandler(server => {
     status: z.enum(crm.TASK_STATUSES).optional().describe("باز / در جریان / معلق (on hold — paused, stays open) / انجام‌شده (done) / لغوشده (cancelled — closed without being done; reversible by setting another status)"),
     snoozedUntil: z.string().optional().describe("Hide the task from the current user's task sheet until this ISO datetime (e.g. 2026-11-22T17:00:00+03:30); empty string clears"),
   };
+  server.registerTool("vault_status", {
+    description: "Owner only. Password vault setup status and private web path. Never accepts or returns credentials.",
+    inputSchema: z.object({}).strict(), annotations: readOnly,
+  }, () => run(crm.vaultStatus));
   server.registerTool("finance_project_totals",{description:"Only explicitly delegated project revenue and cost in IRR",inputSchema:z.object({}),annotations:readOnly},()=>run(()=>finance.allowedTotals()));
   server.registerTool("finance_capabilities", {description:"Check availability and ledger actions for this identity",inputSchema:z.object({}),annotations:readOnly},()=>run(()=>Promise.resolve(finance.capabilities())));
   server.registerTool("finance_summary", {description:"Private cash, forecast, projects, open obligations and latest 50 journal events. IRR.",inputSchema:z.object({book:z.enum(["BUSINESS","PERSONAL"]),asOf:z.string().optional(),before:id.optional(),pendingBefore:id.optional()}),annotations:readOnly},a=>run(()=>finance.report(a.book,a.asOf,a.before,a.pendingBefore)));
