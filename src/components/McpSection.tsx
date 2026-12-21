@@ -32,6 +32,7 @@ function CodeBlock({ text, mask, onCopied }: { text: string; mask?: string; onCo
 }
 
 const examples = [
+  "با vault_status بررسی کن مخزن رمز من راه‌اندازی شده یا نه و مسیر ورود را نشان بده.",
   "دریافتی‌های تهاتری را نشان بده و برای ثبت مرجوعی با دلیل از change_received_status استفاده کن.",
   "برای روز من در هر دو فضای کار و شخصی از list_my_day با فضای ALL استفاده کن.",
   "اعلان‌های خوانده‌نشده‌ام را از list_notifications بگیر و تسک‌های واگذارشده به من را نشان بده.",

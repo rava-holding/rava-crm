@@ -506,3 +506,9 @@ export const financeEvents = pgTable("finance_events",{
  sourceKey:text("source_key"),reversalOf:integer("reversal_of").references(():AnyPgColumn=>financeEvents.id),
  payload:jsonb("payload").notNull(),legs:jsonb("legs").notNull(),createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow()
 },t=>[uniqueIndex("finance_request").on(t.book,t.requestKey),uniqueIndex("finance_reverse").on(t.reversalOf),index("finance_day").on(t.book,t.day,t.id),index("finance_actor").on(t.actorId)]);
+
+export const ownerVault = pgTable("owner_vault", {
+  id: integer("id").primaryKey(),
+  revision: integer("revision").notNull(),
+  envelope: text("envelope").notNull(),
+}, t => [check("owner_vault_singleton", sql`${t.id} = 1 AND ${t.revision} > 0`)]);

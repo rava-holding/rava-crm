@@ -5,7 +5,7 @@ import { Loader } from "@/components/Loader";
 import { useConfirm } from "@/components/ConfirmDialog";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FormEvent } from "react";
-import { ArrowLeft, ArrowRight, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardList, Clock3, Download, FileText, FolderKanban, Globe, Layers, LogOut, Mail, MapPin, Menu, MessageCircle, PanelRightClose, PanelRightOpen, Paperclip, Pencil, Phone, PlugZap, Plus, Receipt, RotateCcw, Search, StickyNote, Trash2, TriangleAlert, UploadCloud, User, UsersRound, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Briefcase, Building2, CalendarDays, Check, CheckCircle2, ClipboardList, Clock3, Download, FileText, FolderKanban, Globe, Layers, LogOut, Mail, MapPin, Menu, MessageCircle, KeyRound, PanelRightClose, PanelRightOpen, Paperclip, Pencil, Phone, PlugZap, Plus, Receipt, RotateCcw, Search, StickyNote, Trash2, TriangleAlert, UploadCloud, User, UsersRound, X } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { GlobalSearch } from "@/components/GlobalSearch";
@@ -491,6 +491,7 @@ export default function HomePage() {
         ))}
       </nav>
       <div className="sidebar-bottom">
+        {team?.me.id === 1 && <a className="nav-item" href="/vault" data-rail-label="مخزن رمز" aria-label="مخزن رمز"><KeyRound size={18} aria-hidden="true" /><span>مخزن رمز</span></a>}
         <form className="profile" method="post" action="/api/auth/logout">
           <div className="profile-avatar" aria-hidden="true">{data.team?.me.name.slice(0,1)}</div>
           <div className="profile-info"><strong>{data.team?.me.name}</strong><span>{digits(data.projects.length)} پروژه · {digits(data.contacts.length)} مخاطب</span></div>
