@@ -882,4 +882,4 @@ export async function logDailyActivity(input: Input) {
   return createWorkspaceNote({ ...input, category: "فعالیت روزانه", authorSource: "mcp" });
 }
 
-export { vaultStatus } from "./owner-vault";
+export { vaultStatus, vaultDirectory, requestVault } from "./owner-vault";
