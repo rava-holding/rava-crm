@@ -2,6 +2,7 @@
 import { useEffect, useState, useCallback } from "react";
 import type { Bridge, VaultRequest } from "@/lib/vault-bridge";
 import {
+  collectApproved,
   connectVault,
   openSubmission,
   seal,
@@ -83,6 +84,7 @@ function VaultView({ lock }: { lock: () => void }) {
     entries: Entry[],
     config: Bridge | null | undefined = bridge,
     resolve?: string,
+    imported?: string[],
   ) {
     const box = await seal(current, entries);
     const revision = current.revision;
@@ -92,7 +94,8 @@ function VaultView({ lock }: { lock: () => void }) {
       body: JSON.stringify({
         revision,
         box,
-        token: bridge?.token,
+        token: imported ? config?.token : bridge?.token,
+        imported,
         resolve,
         bridge: config
           ? {
@@ -119,12 +122,14 @@ function VaultView({ lock }: { lock: () => void }) {
       setBridge({
         ...config,
         token: result.token,
-        pending: config.pending.filter((req) => req.token !== resolve),
+        pending: config.pending.filter(
+          (req) => req.token !== resolve && !imported?.includes(req.token),
+        ),
       });
     } else setBridge(undefined);
     setSession({ ...current, entries, revision: revision + 1 });
     edit();
-    setMessage("ذخیره شد.");
+    setMessage(imported ? "رمزهای تأییدشده در چت ذخیره شدند." : "ذخیره شد.");
   }
 
   async function run(action: () => Promise<void>) {
@@ -216,7 +221,12 @@ function VaultView({ lock }: { lock: () => void }) {
                               update: "ویرایش",
                             }[req.action]
                           }{" "}
-                          · <bdi>{req.label}</bdi>
+                          · <bdi>{req.label}</bdi>{" "}
+                          {req.approved
+                            ? " · تأیید شده، نیازمند بررسی"
+                            : req.sealed
+                              ? " · رمزگذاری شده"
+                              : " · بدون رمز"}
                         </strong>
                         <button
                           disabled={busy}
@@ -426,6 +436,25 @@ function VaultView({ lock }: { lock: () => void }) {
                 if (snapshot.box) {
                   setBridge(snapshot.bridge);
                   setSession(opened);
+                  if (snapshot.bridge?.pending.some((req) => req.approved)) {
+                    const { next, imported } = await collectApproved(
+                      opened.key,
+                      snapshot.bridge,
+                      opened.entries,
+                    );
+                    if (imported.length)
+                      await save(
+                        opened,
+                        next,
+                        snapshot.bridge,
+                        undefined,
+                        imported,
+                      );
+                    else
+                      setMessage(
+                        "درخواست تأییدشده تکراری یا ناخواناست. لطفاً بررسی کنید.",
+                      );
+                  }
                 } else await save(opened, []);
               });
             }}

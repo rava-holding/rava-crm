@@ -27,5 +27,5 @@ export const configSchema = z.strictObject({
 });
 export type Bridge = z.infer<typeof configSchema> & {
   token: string;
-  pending: VaultRequest[];
+  pending: (VaultRequest & { approved?: true })[];
 };
