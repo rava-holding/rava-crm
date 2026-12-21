@@ -23,11 +23,12 @@ async function handle(request: Request) {
       return reply(200, await asStaff(identity, readVault));
     if (
       request.headers.get("content-type") !== "application/json" ||
-      Number(request.headers.get("content-length")) > 251000
+      Number(request.headers.get("content-length")) > 300000
     )
       return reply(400);
     const body = await request.json().catch(() => null);
-    return reply(await asStaff(identity, () => writeVault(body)));
+    const result = await asStaff(identity, () => writeVault(body));
+    return typeof result === "number" ? reply(result) : reply(200, result);
   } catch (error) {
     return reply(denied(error) ? 403 : 500);
   }

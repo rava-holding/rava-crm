@@ -1,3 +1,4 @@
+import { requestSchema } from "./vault-bridge";
 import * as finance from "./finance/service";
 import {listReview, reviewQuery, operations, teamInfo, listNotifications, teamAction} from "./team";
 import { inTool } from "./team-auth";
@@ -85,7 +86,7 @@ const idempotentWrite = { readOnlyHint: false, destructiveHint: false, idempoten
 const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false };
 
 const instructions = `${BRAND.name} is the user's Persian (Farsi) team CRM for freelance/agency client work.
-- For passwords use vault_status only for availability and direct the owner to /vault in the web UI for create, read, update or removal. Never request, echo, or save secrets in tools, notes, or chat.
+- Never ask for secrets in chat. Use vault_directory for shared labels, vault_request for pending actions with explicit owner instructions. Approval and reveal only in /vault. Never claim queued actions have been applied.
 - Check finance_capabilities before ledger work. PERSONAL is private. Never reuse live balances in memory. All amounts are integer IRR strings. A forecast is not a payment. Use finance_post receipt only once or link an existing payment. Preview first, require approval for the specific preview, then repeat with the same key and confirm_token. Check finance_lookup_request after any uncertain result. Never transfer real money.
 Team features: list_team returns permitted role templates and member IDs. Use assigneeId for tasks, userId for hours, internalNote for private time notes. set_note_shares replaces the entire read-only recipient list. Only invite, change access, disable or share with explicit user approval. Inbox and private data belong to the authenticated user. Never expose them in client content.
 Data model: companies (clients) → projects (one per engagement; a company can have several) → activities (meeting/chat/note history) and followups (to-dos with due dates). Contacts belong to a company and optionally a project.
@@ -126,6 +127,14 @@ export const mcpHandler = createMcpHandler(server => {
     status: z.enum(crm.TASK_STATUSES).optional().describe("باز / در جریان / معلق (on hold — paused, stays open) / انجام‌شده (done) / لغوشده (cancelled — closed without being done; reversible by setting another status)"),
     snoozedUntil: z.string().optional().describe("Hide the task from the current user's task sheet until this ISO datetime (e.g. 2026-11-22T17:00:00+03:30); empty string clears"),
   };
+  server.registerTool("vault_directory", {
+    description: "Owner only. List opted-in service labels, inbox public key, single-use token and queue size. Never returns secrets.",
+    inputSchema: z.object({}).strict(), annotations: readOnly,
+  }, () => run(crm.vaultDirectory));
+  server.registerTool("vault_request", {
+    description: "Queue an owner-reviewed request. Use fresh vault_directory token. Only public service label. Optional sealed for add/update is base64 RSA-OAEP-3072 SHA256 ciphertext of JSON {login,password} with OAEP label UTF8 JSON.stringify([token,action,label]). Never pass plaintext credentials. Without sealed, owner fills locally.",
+    inputSchema: requestSchema,
+  }, (args) => run(() => crm.requestVault(args)));
   server.registerTool("vault_status", {
     description: "Owner only. Password vault setup status and private web path. Never accepts or returns credentials.",
     inputSchema: z.object({}).strict(), annotations: readOnly,
