@@ -1,15 +1,23 @@
 import { z } from "zod";
 
+// Keep client discovery portable. Runtime refinements retain the full checks
+// without emitting Unicode property escapes or nonstandard base64 metadata.
+const uuid = z.uuid();
+const base64 = z.base64();
 export const requestSchema = z.strictObject({
-  token: z.uuid(),
+  token: z.string().refine((value) => uuid.safeParse(value).success),
   action: z.enum(["add", "view", "update", "delete"]),
   label: z
     .string()
     .trim()
     .min(1)
     .max(100)
-    .regex(/^[^\p{C}]+$/u),
-  sealed: z.base64().length(512).optional(),
+    .refine((value) => !/\p{C}/u.test(value)),
+  sealed: z
+    .string()
+    .length(512)
+    .refine((value) => base64.safeParse(value).success)
+    .optional(),
 });
 export type VaultRequest = z.infer<typeof requestSchema>;
 export const configSchema = z.strictObject({
