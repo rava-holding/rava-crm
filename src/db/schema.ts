@@ -512,3 +512,26 @@ export const ownerVault = pgTable("owner_vault", {
   revision: integer("revision").notNull(),
   envelope: text("envelope").notNull(),
 }, t => [check("owner_vault_singleton", sql`${t.id} = 1 AND ${t.revision} > 0`)]);
+
+// Internal employee benefit credits, separate from customer barter and cash accounting.
+export const benefitEntries = pgTable("benefit_entries", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull().references(() => staff.id),
+  actorId: integer("actor_id").notNull().references(() => staff.id),
+  source: text("source").notNull(),
+  kind: text("kind").notNull(),
+  amount: bigint("amount", { mode: "bigint" }).notNull(),
+  day: date("day").notNull(),
+  description: text("description").notNull(),
+  requestKey: text("request_key").notNull(),
+  reversalOf: integer("reversal_of").references((): AnyPgColumn => benefitEntries.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, t => [
+  uniqueIndex("benefit_request_key").on(t.requestKey),
+  uniqueIndex("benefit_reversal").on(t.reversalOf),
+  index("benefit_user_history").on(t.userId, t.id.desc()),
+  index("benefit_user_source").on(t.userId, t.source),
+  index("benefit_actor").on(t.actorId),
+  check("benefit_amount_positive", sql`${t.amount} > 0 AND ${t.amount} <= 999999999999999999`),
+  check("benefit_kind", sql`${t.kind} IN ('grant','spend')`),
+]);

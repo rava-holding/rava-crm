@@ -88,6 +88,7 @@ const destructive = { readOnlyHint: false, destructiveHint: true, idempotentHint
 const instructions = `${BRAND.name} is the user's Persian (Farsi) team CRM for freelance/agency client work.
 - Never ask for secrets in chat. Use vault_directory for shared labels, vault_request for pending actions with explicit owner instructions. Approval and reveal only in /vault. Never claim queued actions have been applied.
 - Check finance_capabilities before ledger work. PERSONAL is private. Never reuse live balances in memory. All amounts are integer IRR strings. A forecast is not a payment. Use finance_post receipt only once or link an existing payment. Preview first, require approval for the specific preview, then repeat with the same key and confirm_token. Check finance_lookup_request after any uncertain result. Never transfer real money.
+- Employee benefits: list_benefits reads own credit or owner-selected member. post_benefit and reverse_benefit are owner-only; use integer IRR string amounts, a stable unique key and explicit owner authorization. Record actual consumption only; do not treat allocation as received barter or a cash payment.
 Team features: list_team returns permitted role templates and member IDs. Use assigneeId for tasks, userId for hours, internalNote for private time notes. set_note_shares replaces the entire read-only recipient list. Only invite, change access, disable or share with explicit user approval. Inbox and private data belong to the authenticated user. Never expose them in client content.
 Data model: companies (clients) → projects (one per engagement; a company can have several) → activities (meeting/chat/note history) and followups (to-dos with due dates). Contacts belong to a company and optionally a project.
 - Write all user-facing text (titles, notes) in Persian unless the user writes in another language.
@@ -144,6 +145,18 @@ export const mcpHandler = createMcpHandler(server => {
   server.registerTool("finance_summary", {description:"Private cash, forecast, projects, open obligations and latest 50 journal events. IRR.",inputSchema:z.object({book:z.enum(["BUSINESS","PERSONAL"]),asOf:z.string().optional(),before:id.optional(),pendingBefore:id.optional()}),annotations:readOnly},a=>run(()=>finance.report(a.book,a.asOf,a.before,a.pendingBefore)));
   server.registerTool("finance_lookup_request",{description:"Check a previous request key before retrying",inputSchema:z.object({book:z.enum(["BUSINESS","PERSONAL"]),key:z.string()}),annotations:readOnly},a=>run(()=>finance.lookup(a.book,a.key)));
   server.registerTool("finance_post",{description:"Preview a ledger operation. Use explicit book, unique key, title, day, integer rial amount string, from/to account IDs, target obligation or reversal ID. Rate is basis points on cash receipts. Only after approval repeat with confirm_token.",inputSchema:finance.input},a=>run(()=>finance.write(a)));
+  server.registerTool("list_benefits", {
+    description: "Internal benefit balances and paginated history. Staff can read only their own account; owner may specify userId.",
+    inputSchema: crm.benefitQuery, annotations: readOnly,
+  }, a => run(() => crm.listBenefits(a)));
+  server.registerTool("post_benefit", {
+    description: "Owner only. Allocate credit or record confirmed consumption. Integer IRR amount string; stable unique request key. Requires explicit owner instruction.",
+    inputSchema: crm.benefitPost, annotations: idempotentWrite,
+  }, a => run(() => crm.postBenefit(a)));
+  server.registerTool("reverse_benefit", {
+    description: "Owner only. Append a full reversal of a prior entry with reason and stable unique request key. Requires explicit owner instruction; history is preserved.",
+    inputSchema: crm.benefitReverse, annotations: idempotentWrite,
+  }, a => run(() => crm.reverseBenefit(a)));
   server.registerTool("list_team", {
     title: "Team, role templates and my sharing settings", description: "Team, role templates and my sharing settings", inputSchema: z.object({}), annotations: readOnly,
   }, () => run(() => teamInfo()));
