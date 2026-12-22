@@ -883,3 +883,5 @@ export async function logDailyActivity(input: Input) {
 }
 
 export { vaultStatus, vaultDirectory, requestVault } from "./owner-vault";
+
+export { benefitQuery, benefitPost, benefitReverse, listBenefits, postBenefit, reverseBenefit } from "./benefits";
