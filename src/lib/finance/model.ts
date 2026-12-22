@@ -13,6 +13,7 @@ export const captions = {
   repay: "بازپرداخت اصل قرض",
   funding: "آورده از شخصی",
   draw: "برداشت به شخصی",
+  ownerPayment: "پرداخت مستقیم شخصی از وجوه کاری",
   forecast: "ورودی احتمالی",
   claim: "طلب قطعی",
   bill: "هزینه پرداختنی",
@@ -189,6 +190,7 @@ export function summary(rows: EventRow[], today: string) {
   });
   return {
     costs,
+    ownerPayments: String(sum("owner_payment")),
     cash: String(cash),
     commissionDue: String(reserved),
     free: String(cash - reserved - out("bill") - out("loan")),

@@ -256,6 +256,9 @@ export function FinanceSection({
       ["بدهی و وام", d.payable],
       ["کمیسیون پرداخت‌نشده", d.commissionDue],
       ["ورودی احتمالی", d.forecast],
+      ...(d.book === "BUSINESS"
+        ? [["پرداخت شخصی از وجوه کاری", d.ownerPayments]]
+        : []),
     ];
     return (
       <article className="fin-book">
@@ -349,12 +352,12 @@ export function FinanceSection({
         <>
           <div className="fin-total">
             <div>
-              <span>مجموع نقد دو دفتر</span>
+              <span>جمع دفتری نقد دو دفتر</span>
               <strong>
                 {label(String(BigInt(data.cash) + BigInt(other.cash)))}
               </strong>
             </div>
-            <small>برای ثبت سند، فضای شخصی یا کاری را انتخاب کنید.</small>
+            <small>اگر وجوه کاری در حساب شخصی نگهداری می‌شود، این جمع مانده واقعی بانک نیست. برای ثبت سند، فضای شخصی یا کاری را انتخاب کنید.</small>
           </div>
           {overview(other)}
         </>
@@ -428,6 +431,7 @@ export function FinanceSection({
                             "revokeRead",
                             "funding",
                             "draw",
+                            "ownerPayment",
                             "receipt",
                             "link",
                             "commission",
@@ -487,6 +491,7 @@ export function FinanceSection({
                 )}
                 {show(
                   "expense",
+                  "ownerPayment",
                   "transfer",
                   "pay",
                   "commission",
@@ -557,12 +562,13 @@ export function FinanceSection({
                 {show(
                   "income",
                   "expense",
+                  "ownerPayment",
                   "bill",
                   "claim",
                   "loan",
                   "forecast",
                 ) && field("category", "دسته")}
-                {show("claim", "bill", "loan", "forecast", "rule") &&
+                {show("claim", "bill", "loan", "forecast", "rule", "ownerPayment") &&
                   field("party", "طرف حساب")}
                 {show("claim", "bill", "loan", "forecast") &&
                   field("followupId", "شناسه پیگیری اختیاری")}

@@ -198,7 +198,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
     <div className="page-heading">
       <div>
         <div className="eyebrow"><span className="eyebrow-line" aria-hidden="true" />اتصال هوش مصنوعی</div>
-        <h1>MCP</h1><p>برای دفتر مالی ابتدا finance_capabilities را بررسی کن. نمونه درخواست از آوا «مانده نقد و تعهدهای ۳۰ روز آینده دفتر کاری را نشان بده». ثبت سند پس از پیش‌نمایش و تأیید انجام می‌شود.</p><p>برای مشاهده اعتبار و مزایای خود از list_benefits استفاده کنید؛ تخصیص و ثبت مصرف فقط با دستور صریح مالک از طریق post_benefit و برگشت با reverse_benefit انجام می‌شود.</p>
+        <h1>MCP</h1><p>برای دفتر مالی ابتدا finance_capabilities را بررسی کن. نمونه درخواست از آوا «مانده نقد و تعهدهای ۳۰ روز آینده دفتر کاری را نشان بده». ثبت سند پس از پیش‌نمایش و تأیید انجام می‌شود. برای پرداخت مستقیم شخصی به شخص ثالث از وجوه کاری از ownerPayment در finance_post استفاده کن؛ این عملیات هزینه شرکت یا واریز به حساب شخصی نیست.</p><p>برای مشاهده اعتبار و مزایای خود از list_benefits استفاده کنید؛ تخصیص و ثبت مصرف فقط با دستور صریح مالک از طریق post_benefit و برگشت با reverse_benefit انجام می‌شود.</p>
         <p>با این اتصال، Claude، ChatGPT یا Cursor پروژه‌ها، مخاطبین، یادداشت‌ها و پیگیری‌ها را می‌خوانند و ثبت می‌کنند.</p>
       </div>
       <div className="heading-actions">

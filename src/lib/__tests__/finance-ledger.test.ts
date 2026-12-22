@@ -155,6 +155,39 @@ it("keeps an internal funding transfer neutral", async () => {
   expect((await owner(() => report("PERSONAL"))).cash).toBe("60");
   expect((await owner(() => report("BUSINESS"))).cash).toBe("40");
 });
+it("records a confirmed direct owner payment without a business cost or personal cash receipt", async () => {
+  const from = await post("account");
+  await post("income", { to: from, amount: "110" });
+  await post("expense", { from, amount: "50", category: "payroll" });
+  const personalAccount = await post("account", { book: "PERSONAL" });
+  await post("opening", { book: "PERSONAL", to: personalAccount, amount: "47" });
+  const a = payload("ownerPayment", { from, amount: "10", party: "third party" });
+  const preview = (await rpc("finance_post", a)).json as {
+    confirm_token: string;
+    legs: unknown;
+    second: unknown;
+  };
+  expect(preview.confirm_token).toBeTruthy();
+  expect(preview.legs).toEqual([
+    { account: "owner_payment", amount: "10" },
+    { account: `cash:${from}`, amount: "-10" },
+  ]);
+  expect(preview.second).toEqual([]);
+  const input = { ...a, confirm_token: preview.confirm_token };
+  const result = (await rpc("finance_post", input)).json as { status: string; id: number };
+  expect(result.status).toBe("posted");
+  expect((await rpc("finance_post", input)).json).toMatchObject({ replayed: true });
+  expect(await owner(() => report("BUSINESS"))).toMatchObject({
+    cash: "50", ownerPayments: "10", costs: [{ category: "payroll", amount: "50" }],
+  });
+  expect(await owner(() => report("PERSONAL"))).toMatchObject({ cash: "47", ownerPayments: "0" });
+  await expect(post("ownerPayment", { from, amount: "51" })).rejects.toThrow();
+  await expect(post("ownerPayment", { book: "PERSONAL", from: personalAccount, amount: "1" })).rejects.toThrow();
+  await expect(post("ownerPayment", { from, to: personalAccount, amount: "1" })).rejects.toThrow();
+  await post("reverse", { target: result.id });
+  expect(await owner(() => report("BUSINESS"))).toMatchObject({ cash: "60", ownerPayments: "0" });
+  expect(await owner(() => report("PERSONAL"))).toMatchObject({ cash: "47" });
+});
 it("rejects stale approvals, excess spending and closed periods", async () => {
   const to = await post("account");
   const a = payload("opening", { amount: "5", to });
