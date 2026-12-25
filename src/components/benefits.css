@@ -18,3 +18,16 @@
 .benefit-table td:last-child { white-space: nowrap; }
 .benefit-positive { color: var(--success); }
 .benefit-error { color: var(--danger); }
+.benefit-field { display: grid; gap: 7px; align-content: start; }
+.benefit-fields label { align-content: start; }
+.benefit-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.benefit-progress { width: 100%; height: 6px; accent-color: var(--brand-primary); }
+.benefit-selected { background: var(--surface-2); }
+@media (max-width: 640px) {
+  .benefit-table thead { display: none; }
+  .benefit-table table, .benefit-table tbody, .benefit-table tr, .benefit-table td { display: block; }
+  .benefit-table tr { border-bottom: 1px solid var(--border); padding: 8px 0; }
+  .benefit-table td { display: flex; justify-content: space-between; gap: 12px; border: 0; padding: 4px 0; }
+  .benefit-table td::before { content: attr(data-label); color: var(--text-muted); }
+  .benefit-table td:last-child { white-space: normal; }
+}
