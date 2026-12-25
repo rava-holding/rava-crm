@@ -174,6 +174,7 @@ export async function write(raw: unknown) {
           "commission",
           "rule",
           "recognize",
+          "ownerPayment",
         ].includes(kind)
       ),
     "این عملیات کاری است",
@@ -260,6 +261,9 @@ export async function write(raw: unknown) {
   const original = live.find((e) => e.id === target);
   let source: string | null = null,
     rev: number | null = null;
+  if (kind === "ownerPayment") {
+    check(!to && !target, "این پرداخت مستقیم است و حساب مقصد یا تعهد ندارد");
+  }
   if (kind === "draw") {
     const invested = live.reduce(
       (s, e) =>
@@ -398,6 +402,9 @@ export async function write(raw: unknown) {
     line(cash(to), "income");
   }
   if (kind === "expense") line("expense:" + project, cash(from));
+  // Direct payment to a third party on the owner’s behalf. This is not a
+  // project cost, a return of contributed capital, or cash received personally.
+  if (kind === "ownerPayment") line("owner_payment", cash(from));
   if (kind === "transfer") {
     check(from !== to, "حساب‌ها یکسان‌اند");
     line(cash(to), cash(from));
