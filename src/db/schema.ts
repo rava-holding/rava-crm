@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { date, type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, numeric, pgTable, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
+import { date, type AnyPgColumn, bigint, boolean, check, index, integer, jsonb, numeric, pgTable, primaryKey, serial, text, timestamp, uniqueIndex } from "drizzle-orm/pg-core";
 
 // Money is stored in rials as bigint (mode number: amounts stay far below 2^53).
 const rial = (name: string) => bigint(name, { mode: "number" });
@@ -535,3 +535,13 @@ export const benefitEntries = pgTable("benefit_entries", {
   check("benefit_amount_positive", sql`${t.amount} > 0 AND ${t.amount} <= 999999999999999999`),
   check("benefit_kind", sql`${t.kind} IN ('grant','spend')`),
 ]);
+
+// Results of MCP create calls that carried a requestKey, so a retry never creates a second record.
+export const mcpRequests = pgTable("mcp_requests", {
+  userId: integer("user_id").notNull(),
+  tool: text("tool").notNull(),
+  key: text("key").notNull(),
+  digest: text("digest").notNull(),
+  result: jsonb("result").notNull(),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+}, t => [primaryKey({ columns: [t.userId, t.tool, t.key] }), index("mcp_requests_created_idx").on(t.createdAt)]);
