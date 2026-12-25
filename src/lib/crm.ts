@@ -161,6 +161,8 @@ export async function listFollowups(scope: FollowupScope = "open", projectId?: n
   });
 }
 
+const firstOf = <T>(rows: T[]) => ({ count: rows.length, first: rows.slice(0, 10) });
+
 function followupBuckets(open: Awaited<ReturnType<typeof listFollowups>>) {
   const today = todayISO();
   const now = Date.now();
@@ -169,6 +171,9 @@ function followupBuckets(open: Awaited<ReturnType<typeof listFollowups>>) {
     today: open.filter(f => f.dueDate === today),
     upcoming: open.filter(f => f.dueDate && f.dueDate > today && daysFromToday(f.dueDate) <= 7),
     myDay: open.filter(f => passesMyDay(f, today, now)),
+    // Everything else, so no open task is invisible in the overview.
+    later: firstOf(open.filter(f => f.dueDate && f.dueDate > today && daysFromToday(f.dueDate) > 7)),
+    noDueDate: firstOf(open.filter(f => !f.dueDate)),
     openCount: open.length,
   };
 }
@@ -388,6 +393,14 @@ export async function getFollowup(id: number) {
     db.select().from(followupRecurrence).where(eq(followupRecurrence.templateFollowupId, id)),
   ]);
   return { ...row.followup, companyId: row.followup.companyId ?? row.projectCompanyId, projectName: row.projectName, client: row.client, subtasks, comments, recurrence: recurrence ?? null };
+}
+
+export async function getActivity(id: number) {
+  const [row] = await db.select({ activity: activities, projectName: projects.name, client: projects.client })
+    .from(activities).innerJoin(projects, eq(activities.projectId, projects.id))
+    .where(and(eq(activities.id, id), isNull(activities.deletedAt), isNull(projects.deletedAt)));
+  if (!row) throw new CrmError("فعالیت پیدا نشد.");
+  return { ...row.activity, projectName: row.projectName, client: row.client };
 }
 
 export async function listActivities(filter: { projectId?: number; companyId?: number; kind?: string; search?: string; limit?: number } = {}) {

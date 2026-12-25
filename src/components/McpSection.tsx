@@ -220,7 +220,7 @@ export function McpSection({ onCopied }: { onCopied: (msg: string) => void }) {
       <div className="mcp-panel-head"><div className="mcp-icon" aria-hidden="true"><PlugZap size={20} /></div><div><h2>آدرس اتصال</h2><p>برای Claude.ai و ChatGPT همین آدرس کافی است.</p></div>
         <button type="button" className="icon-button bordered" aria-label={reveal ? "پنهان کردن توکن" : "نمایش توکن"} aria-pressed={reveal} data-tip={reveal ? "پنهان کردن" : "نمایش"} onClick={() => setReveal(v => !v)}>{reveal ? <EyeOff size={16} /> : <Eye size={16} />}</button></div>
       <CodeBlock text={url} mask={reveal ? url : masked} onCopied={onCopied} />
-      <div className="mcp-warning"><ShieldAlert size={15} aria-hidden="true" />هر کسی این آدرس را داشته باشد به CRM دسترسی دارد (از جمله حذف نرم رکوردها با تأیید دومرحله‌ای). آن را جایی منتشر نکن.</div>
+      <div className="mcp-warning"><ShieldAlert size={15} aria-hidden="true" />هر کسی این آدرس را داشته باشد به CRM دسترسی دارد (از جمله حذف نرم رکوردها و ارسال گزارش به کارفرما، هر دو با تأیید دومرحله‌ای). آن را جایی منتشر نکن.</div>
     </section>
 
     <div className="mcp-grid">

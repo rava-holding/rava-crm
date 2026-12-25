@@ -62,6 +62,17 @@ export const weeklyHtml = reportHtml;
 
 export type SendOptions = ReportOptions & { companyId: number; note?: string; to?: string; cc?: string[]; copyToOwner?: boolean; force?: boolean; onlyToOwner?: boolean };
 
+/** Who a report would go to. Shared with the MCP confirmation step so the summary matches the real send. */
+export function reportRecipients(users: { email: string; isPrimary: boolean }[], opts: { to?: string; cc?: string[]; onlyToOwner?: boolean }) {
+  const review = !!opts.onlyToOwner;
+  const allowed = users.map(u => u.email);
+  // One main recipient (To:); by default the company's primary user. Everyone else is CC and only when asked.
+  const to = review ? ownerEmail() : (opts.to ? opts.to.toLowerCase() : (users.find(u => u.isPrimary) ?? users[0])?.email);
+  if (!to || (!review && !allowed.includes(to))) throw new CrmError("گیرنده‌ی اصلی نامعتبر است یا برای این شرکت کاربر کلاینتی ثبت نشده است.");
+  const cc = review ? [] : [...new Set((opts.cc ?? []).map(e => e.toLowerCase()))].filter(e => allowed.includes(e) && e !== to);
+  return { to, cc };
+}
+
 export async function sendReport(opts: SendOptions) {
   await demand("reports.send",null,opts.companyId);
   if (!mailConfigured()) throw new CrmError("ارسال ایمیل پیکربندی نشده است.");
@@ -70,11 +81,7 @@ export async function sendReport(opts: SendOptions) {
   const review = !!opts.onlyToOwner;
   if (review && !ownerEmail()) throw new CrmError("ایمیل صاحب‌حساب (OWNER_EMAIL) تنظیم نشده است.");
   const users = await listClientUsers(opts.companyId);
-  const allowed = users.map(u => u.email);
-  // One main recipient (To:); by default the company's primary user. Everyone else is CC and only when asked.
-  const to = review ? ownerEmail() : (opts.to ? opts.to.toLowerCase() : (users.find(u => u.isPrimary) ?? users[0])?.email);
-  if (!to || (!review && !allowed.includes(to))) throw new CrmError("گیرنده‌ی اصلی نامعتبر است یا برای این شرکت کاربر کلاینتی ثبت نشده است.");
-  const cc = review ? [] : [...new Set((opts.cc ?? []).map(e => e.toLowerCase()))].filter(e => allowed.includes(e) && e !== to);
+  const { to, cc } = reportRecipients(users, opts);
   if (!review && report.alreadySentAt && !opts.force) throw new CrmError("گزارش این بازه قبلاً ارسال شده است. برای ارسال دوباره، تایید کنید.");
 
   const note = [review ? "نسخه‌ی بررسی برای شماست؛ برای کارفرما ارسال نشده است." : "", await redactTeamText((opts.note ?? "").trim())].filter(Boolean).join("\n");
