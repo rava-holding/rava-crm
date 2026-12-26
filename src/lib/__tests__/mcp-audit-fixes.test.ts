@@ -402,7 +402,9 @@ describe("MCP-10 & MCP-12: new tools, Persian search normalization, resources, p
     expect(audit.json[0].atJalali).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
     // get_company includes isPrimary & lastLoginAt
-    await callTool("invite_client_user", { companyId, email: "cto@example.com", name: "مدیر فنی" });
+    const invite = { companyId, email: "cto@example.com", name: "مدیر فنی" };
+    const ask = await callTool("invite_client_user", invite);
+    await callTool("invite_client_user", { ...invite, confirm_token: ask.json.confirm_token });
     const comp = await callTool("get_company", { companyId });
     expect(comp.json.clientUsers[0]).toMatchObject({ email: "cto@example.com", isPrimary: true });
     expect("lastLoginAt" in comp.json.clientUsers[0]).toBe(true);
