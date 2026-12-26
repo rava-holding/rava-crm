@@ -51,6 +51,14 @@ export async function vaultDirectory() {
     labels,
     token,
     queued: pending.length,
+    additions: pending
+      .filter((r) => r.action === "add")
+      .map((r) => ({
+        requestId: r.token,
+        label: r.label,
+        sealed: !!r.sealed,
+        approved: !!r.approved,
+      })),
     path: "/vault",
   };
 }
@@ -78,6 +86,39 @@ export async function requestVault(raw: unknown) {
     .where(eq(ownerVault.id, 1));
   return { queued: true, path: "/vault" };
 }
+// The directory token binds a decision to the current queue version.
+export async function decideVaultAddition(raw: unknown) {
+  requireOwner(false);
+  if (actor()?.source !== "mcp") throw new Forbidden();
+  const { token, requestId, label, decision } = z
+    .strictObject({
+      token: z.uuid(),
+      requestId: z.uuid(),
+      label: z.string().max(100),
+      decision: z.enum(["approve", "reject"]),
+    })
+    .parse(raw);
+  const row = await locked();
+  const stored = row && parse(row.envelope);
+  const bridge = stored?.bridge;
+  const req = bridge?.pending.find(
+    (r) => r.token === requestId && r.action === "add" && r.label === label,
+  );
+  if (!req || !bridge || bridge.token !== token) return { status: "stale" };
+  if (decision === "approve") {
+    if (!req.sealed || req.approved) return { status: "not_eligible" };
+    req.approved = true;
+  } else bridge.pending = bridge.pending.filter((r) => r.token !== requestId);
+  bridge.token = crypto.randomUUID();
+  await db
+    .update(ownerVault)
+    .set({ envelope: JSON.stringify(stored) })
+    .where(eq(ownerVault.id, 1));
+  return {
+    status: decision === "approve" ? "approved_pending_unlock" : "rejected",
+    path: "/vault",
+  };
+}
 export async function readVault() {
   requireOwner();
   const [row] = await db.select().from(ownerVault).where(eq(ownerVault.id, 1));
@@ -88,6 +129,7 @@ export async function readVault() {
 const input = z.strictObject({
   bridge: configSchema.optional(),
   token: z.uuid().optional(),
+  imported: z.array(z.uuid()).max(12).optional(),
   resolve: z.uuid().optional(),
   revision: z.number().int().min(0).max(2147483646),
   box: z.strictObject({
@@ -110,11 +152,29 @@ export async function writeVault(body: unknown) {
   const { bridge, token, resolve } = parsed.data;
   if (prev?.token !== token || (row?.revision ?? 0) !== revision) return 409;
   if (resolve && !prev?.pending.some((r) => r.token === resolve)) return 400;
+  const imported = new Set(parsed.data.imported);
+  if (
+    imported.size &&
+    (!bridge ||
+      resolve ||
+      !prev ||
+      [...imported].some(
+        (id) =>
+          !prev.pending.some(
+            (r) =>
+              r.token === id && r.action === "add" && r.approved && r.sealed,
+          ),
+      ))
+  )
+    return 400;
   const state = bridge
     ? {
         ...bridge,
         token: crypto.randomUUID(),
-        pending: prev?.pending.filter((r) => r.token !== resolve) ?? [],
+        pending:
+          prev?.pending.filter(
+            (r) => r.token !== resolve && !imported.has(r.token),
+          ) ?? [],
       }
     : undefined;
   const next = {

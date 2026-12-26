@@ -895,6 +895,6 @@ export async function logDailyActivity(input: Input) {
   return createWorkspaceNote({ ...input, category: "فعالیت روزانه", authorSource: "mcp" });
 }
 
-export { vaultStatus, vaultDirectory, requestVault } from "./owner-vault";
+export { vaultStatus, vaultDirectory, requestVault, decideVaultAddition } from "./owner-vault";
 
 export { benefitQuery, benefitPost, benefitReverse, listBenefits, postBenefit, reverseBenefit } from "./benefits";

@@ -136,3 +136,33 @@ export async function openSubmission(
     throw Error();
   return { label: req.label, login, password };
 }
+
+// Only decrypt after a successful local unlock. Never replace existing records.
+export async function collectApproved(
+  key: CryptoKey,
+  bridge: Bridge,
+  entries: Entry[],
+) {
+  const next = [...entries],
+    imported: string[] = [];
+  const normalize = (s: string) => s.normalize("NFKC").trim().toLowerCase();
+  const seen = new Set(entries.map((e) => normalize(e.label)));
+  for (const req of bridge.pending) {
+    if (
+      req.approved !== true ||
+      req.action !== "add" ||
+      !req.sealed ||
+      seen.has(normalize(req.label))
+    )
+      continue;
+    try {
+      const entry = await openSubmission(key, bridge, req);
+      next.push(entry);
+      imported.push(req.token);
+      seen.add(normalize(entry.label));
+    } catch {
+      // Invalid ciphertext must not block access to other records.
+    }
+  }
+  return { next, imported };
+}
